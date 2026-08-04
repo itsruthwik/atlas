@@ -1,0 +1,8 @@
+[submodule "hls4ml"]
+	path = hls4ml
+	url = https://github.com/itsruthwik/hls4ml.git
+	branch = atlas
+[submodule "gemm-ip-gen"]
+	path = gemm-ip-gen
+	url = https://github.com/itsruthwik/gemm-ip-gen.git
+	branch = atlas
