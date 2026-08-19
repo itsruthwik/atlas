@@ -22,6 +22,8 @@ Both are git submodules tracking their `atlas` branches.
 They meet at a GEMM specification — `(M, N, K)`, precisions, interface
 (`io_stream` | `io_parallel`) and input mode (weight-stationary | dual-dynamic).
 The frontend is independent of the hardblock; the backend is independent of the model.
+[`docs/gemm-contract.md`](docs/gemm-contract.md) documents that seam: what crosses it, which
+side owns each decision, and where the two currently disagree.
 
 <p align="center">
   <img src="docs/img/atlas-flow.png" alt="ATLAS flow: Keras model to hls4ml-GEMM frontend and GEMM IP generator backend, feeding an HLS tool and implementation" width="420"/>
@@ -40,7 +42,7 @@ GEMM-like hardblock means replacing the backend emitter, not the compiler.
 |---|---|
 | [`hls4ml/`](hls4ml/) | hls4ml with the GEMM-IP passes, templates and writers (Catapult and Vitis backends) |
 | [`gemm-ip-gen/`](gemm-ip-gen/) | GEMM core generator — Verilog cores, wrappers, C++ behavioural model, integration manifest |
-| `hls4ml/test_catapult_gemm.py` | end-to-end smoke test: Dense / Conv1D / Conv2D through the Catapult GEMM-IP path |
+| `hls4ml/test/pytest/test_catapult_gemm.py` | smoke test: Dense / Conv1D / Conv2D codegen through the Catapult GEMM-IP path |
 
 ## Quickstart
 
@@ -63,6 +65,17 @@ python3 -m venv .venv              && .venv/bin/pip install -e hls4ml
 python3 -m venv gemm-ip-gen/.venv  && gemm-ip-gen/.venv/bin/pip install -r gemm-ip-gen/requirements.txt
 ```
 
+A Keras frontend is needed to convert models — `tensorflow-cpu` is enough. For quantization-aware
+models, add HGQ2, which ships as the `hgq2` distribution and imports as `hgq`:
+
+```bash
+.venv/bin/pip install tensorflow-cpu "hgq2>=0.1.7"
+```
+
+Do not install the similarly named `hgq` distribution alongside it: that is the deprecated
+Keras 2 HGQ frontend, and it downgrades Keras and TensorFlow. The two HGQ frontends need separate
+environments (upstream's `testing-keras2` and `testing-keras3` extras).
+
 Generating cores needs no EDA tools — it is pure Python emitting Verilog, so this
 step alone is enough to check the backend works:
 
@@ -75,9 +88,14 @@ PYTHONPATH=src .venv/bin/python -m gemm_ip \
 Enabling the GEMM path for a layer in an hls4ml config:
 
 ```python
-config['LayerName'][layer]['Strategy'] = 'Resource'
-config['LayerName'][layer]['GemmIP']   = True
+config['LayerName'][layer]['Strategy'] = 'GEMM'
 ```
+
+`Strategy: 'GEMM'` is the single opt-in, and resolves at `Model`, `LayerType` or `LayerName`
+level — so a model-wide default is just `config['Model']['Strategy'] = 'GEMM'`. Supported for
+Dense, Conv1D, Conv2D and EinsumDense; conv layers require `io_stream`, `channels_last`,
+stride 1, valid padding and no dilation, and anything outside that is rejected with an error
+rather than silently downgraded.
 
 Synthesis and implementation need the licensed tools the components target
 (Catapult HLS for synthesis, VTR for implementation).
