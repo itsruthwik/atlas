@@ -2,8 +2,11 @@ CLAUDE.md
 
 jojo-track/
 fpt-experiments/
+experiments/
+
 temp_space/
 atlas.env
 
 outputs/
 .venv/
+docs/gemm-attention-path.md

@@ -7,8 +7,6 @@ HLS tools have no native support for custom hardblocks, so using them normally m
 writing RTL by hand for every layer of a network. ATLAS uses GEMM as the abstraction
 layer between the model and the hardware.
 
-This repository is the front door: it pins the two components together at revisions
-that are known to work as a pair.
 
 ## Components
 
