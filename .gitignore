@@ -9,4 +9,7 @@ atlas.env
 
 outputs/
 .venv/
+.venv-qkeras/
+*__pycache__*
+.claude/
 docs/gemm-attention-path.md
