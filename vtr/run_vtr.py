@@ -15,7 +15,7 @@ Pipeline (see run_flow):
   3. extract     — parse temp/vpr_stdout.log for CLB / DSP / BRAM / TS and Fmax.
 
 The arch XML and clock.sdc live next to this script. VTR itself (vtr_flow/, .venv/)
-is external; pass its root via --vtr-root or ATLAS_VTR_ROOT.
+is external; pass its root via --vtr-root or VTR_ROOT.
 
 CLI:
     vtr/run_vtr.py --rtl <concat_rtl.v> --run-dir <dir> --vtr-root <VTR_ROOT>
@@ -146,8 +146,8 @@ def main():
     p = argparse.ArgumentParser(description="Run/extract the VTR flow for one ATLAS design.")
     p.add_argument("--rtl", help="Catapult concat_rtl.v to push through VTR")
     p.add_argument("--run-dir", required=True, help="working/output dir for this run")
-    p.add_argument("--vtr-root", default=os.environ.get("ATLAS_VTR_ROOT"),
-                   help="VTR checkout root (vtr_flow/, .venv/); or set ATLAS_VTR_ROOT")
+    p.add_argument("--vtr-root", default=os.environ.get("VTR_ROOT"),
+                   help="VTR checkout root (vtr_flow/, .venv/); or set VTR_ROOT")
     p.add_argument("--top", default="myproject")
     p.add_argument("--arch", help="arch XML override (default: tensor_slice fabric)")
     p.add_argument("--extract-only", action="store_true",
@@ -162,7 +162,7 @@ def main():
         if not args.rtl:
             p.error("--rtl is required unless --extract-only")
         if not args.vtr_root:
-            p.error("--vtr-root or ATLAS_VTR_ROOT is required")
+            p.error("--vtr-root or VTR_ROOT is required")
         res = run_flow(args.rtl, args.run_dir, args.vtr_root, top=args.top,
                        arch=args.arch, extra_args=args.vtr_arg)
     print(format_results(Path(args.run_dir).name, res))

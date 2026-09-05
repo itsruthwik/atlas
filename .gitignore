@@ -1,15 +1,25 @@
 CLAUDE.md
 
 jojo-track/
+jojo-loop/
 fpt-experiments/
 experiments/
 
 temp_space/
-atlas.env
+temp_gpu/
+vitis_hls.log
 
+ref/
 outputs/
-.venv/
-.venv-qkeras/
+.venv*/
 *__pycache__*
 .claude/
 docs/gemm-attention-path.md
+local-docs/
+
+
+gemm-ip-gen/temp_space/
+hls4ml/temp_space/
+docs/*.md
+
+configs/

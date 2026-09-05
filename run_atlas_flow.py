@@ -79,33 +79,8 @@ from statistics import median
 
 WORKSPACE = Path(__file__).resolve().parent
 
-# Machine-specific config lives in a gitignored atlas.env (copy atlas.env.example).
-# Load it here so `export KEY=value` lines become environment variables — no bash
-# wrapper needed. A real environment variable already set takes precedence.
-def _load_env_file(path):
-    if not path.exists():
-        return
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        line = line[len("export "):].strip() if line.startswith("export ") else line
-        key, sep, val = line.partition("=")
-        if sep:
-            os.environ.setdefault(key.strip(), val.strip().strip('"').strip("'"))
-
-
-_load_env_file(Path(__file__).resolve().parent / "atlas.env")
-
-# csim links against Catapult's bundled libstdc++; that runtime must be first on the
-# load path or build()/compile() fails with `GLIBCXX_... not found` 
-# set ATLAS_LDLIB (in atlas.env) to it. glibc caches LD_LIBRARY_PATH at startup, 
-# so prepend it and re-exec before importing hls4ml / the Keras frontend.
-_extra = os.environ.get("ATLAS_LDLIB", "")
-if _extra and _extra not in os.environ.get("LD_LIBRARY_PATH", "").split(":"):
-    os.environ["LD_LIBRARY_PATH"] = _extra + ":" + os.environ.get("LD_LIBRARY_PATH", "")
-    os.execv(sys.executable, [sys.executable] + sys.argv)
-
+# The toolchain environment (Catapult / Vitis / VTR) is provided by the shell, not by this
+# script — configure it in your shell profile before running.
 import hls4ml
 import hls4ml.converters
 import hls4ml.utils
@@ -139,6 +114,33 @@ def _resolve_gemm_target(atlas_config, layer_name=None):
     if isinstance(model, dict) and model.get("Target"):
         return model["Target"]
     return atlas_config.get("Target")  # bare-shorthand form (model-wide)
+
+
+def _resolve_gemm_knobs(atlas_config, layer_name=None):
+    """DEBUG: per-layer mvau fold/tiling knobs from ATLASConfig, so run_atlas_flow can
+    hand them to gemm-ip-gen WITHOUT threading them through hls4ml's gemm_config.
+
+    Reads ``ATLASConfig.Model.<knob>`` (model-wide) then ``ATLASConfig.LayerName.<name>.
+    <knob>`` (per-layer override): PE, SIMD, KTiles, NTiles, ReuseFactor. Returns a dict
+    of the gemm-ip-gen config keys. TODO: Ruthwik change this (temporary debug seam for
+    Pareto sweeps; the real path is proper fold knobs in the tool/config).
+    """
+    if not atlas_config:
+        return {}
+    keymap = {"PE": "pe", "SIMD": "simd", "KTiles": "k_tiles",
+              "NTiles": "n_tiles", "ReuseFactor": "reuse_factor"}
+    out = {}
+
+    def pull(d):
+        if isinstance(d, dict):
+            for src, dst in keymap.items():
+                if d.get(src) is not None:
+                    out[dst] = d[src]
+    pull(atlas_config.get("Model"))                       # model-wide default
+    by_name = atlas_config.get("LayerName")
+    if layer_name and isinstance(by_name, dict):
+        pull(by_name.get(layer_name))                     # per-layer override
+    return out
 
 
 def _resolve_atlas_backend(atlas_config, fallback):
@@ -219,6 +221,9 @@ def _generate_gemm_packages(gemm_config_path, pkg, atlas_config, backend):
                 "ATLASConfig.Model.Target (and/or ATLASConfig.LayerName."
                 f"{name}.Target).")
         layer_target[name] = t
+        # DEBUG: merge per-layer mvau fold knobs (PE/SIMD/tiles/RF) from ATLASConfig into
+        # the node dict so gemm-ip-gen picks them up. TODO: Ruthwik change this.
+        manifest[name].update(_resolve_gemm_knobs(atlas_config, layer_name=name))
 
     # Validate every distinct target against the run backend's tool.
     want_tool = _BACKEND_TOOL.get(str(backend).lower())
@@ -236,7 +241,12 @@ def _generate_gemm_packages(gemm_config_path, pkg, atlas_config, backend):
 
     # Common path: one target for the whole design -> single call into `pkg`.
     if len(distinct) == 1:
-        _run_gemm_ip(distinct[0], gemm_config_path, pkg)
+        # DEBUG: write the knob-augmented manifest beside the original (relative
+        # weight_file paths still resolve) so injected fold knobs reach gemm-ip-gen.
+        # TODO: Ruthwik change this.
+        aug_path = Path(gemm_config_path).parent / "gemm_config.atlas.json"
+        aug_path.write_text(json.dumps(manifest, indent=2))
+        _run_gemm_ip(distinct[0], aug_path, pkg)
         print(f"    package ({distinct[0]}) -> {pkg}")
         return
 
@@ -407,7 +417,7 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
     output_data_tb : optional path to testbench expected outputs for csim/cosim.
     vtr            : if True (default), push the synthesized RTL through the VTR
                      place-and-route flow and report QoR (needs synth and
-                     ATLAS_VTR_ROOT).
+                     VTR_ROOT).
     Returns the built hls_model.
     """
     prj = Path(output_dir).resolve()
@@ -692,7 +702,7 @@ def _find_concat_rtl(prj):
 def _run_vtr(prj, synth):
     """Push the synthesized RTL through the VTR place-and-route flow and report QoR.
 
-    VTR runs by default, so missing prerequisites (no synthesis, no ATLAS_VTR_ROOT,
+    VTR runs by default, so missing prerequisites (no synthesis, no VTR_ROOT,
     no RTL) skip with a note rather than failing an otherwise-successful build; pass
     --no-vtr to opt out explicitly.
     """
@@ -700,9 +710,9 @@ def _run_vtr(prj, synth):
     if not synth:
         print("    skipped: no synthesis run (no RTL to place-and-route).")
         return None
-    vtr_root = os.environ.get("ATLAS_VTR_ROOT")
+    vtr_root = os.environ.get("VTR_ROOT")
     if not vtr_root:
-        print("    skipped: ATLAS_VTR_ROOT not set (add it to atlas.env to enable VTR).")
+        print("    skipped: set VTR_ROOT to enable VTR.")
         return None
     rtl = _find_concat_rtl(prj)
     if rtl is None:
@@ -773,7 +783,7 @@ def main():
                         "utilization (needs Vivado + a licensed part)")
     p.add_argument("--skip-vtr", "--no-vtr", dest="vtr", action="store_false",
                    help="skip VTR place-and-route (runs by default after synthesis; "
-                        "needs ATLAS_VTR_ROOT in atlas.env)")
+                        "needs VTR_ROOT set)")
     p.set_defaults(csim=True, synth=True, cosim=True, vtr=True, impl=False, keras_api="k3")
     args = p.parse_args()
 
