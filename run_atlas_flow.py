@@ -55,6 +55,17 @@ handed to hls4ml. It carries ATLAS-orchestration knobs:
     ATLASConfig:
       Target: generic
 
+Strategy selects the generic target's kernel: `latency` (default) or `resource`,
+resolved per layer (LayerName > Model), case-insensitive; any other value is a hard
+error. This is distinct from the hls4ml-side HLSConfig `Strategy: GEMM`, which is what
+routes a layer to the IP in the first place — the ATLASConfig `Strategy` only picks
+which generic kernel that IP uses. When a GEMM layer resolves to Target generic with
+Strategy resource, run_atlas_flow also sets HLSConfig.Model.PipelineStyle: dataflow
+(unless the user already set it) — hls4ml's auto pipeline style only emits the
+top-level DATAFLOW pragma for an hls4ml-Strategy 'resource' layer, never a 'gemm' one,
+so without this the resource kernel gets flattened by a function-level PIPELINE
+pragma.
+
 Target selects the gemm-ip-gen target to generate; it is user-supplied and REQUIRED
 for a GEMM run (no backend-derived default, no ATLAS_GEMM_TARGET env fallback) and
 resolves per layer (LayerName > Model). Backend is model-level: ATLASConfig.Model.
@@ -121,14 +132,21 @@ def _resolve_gemm_knobs(atlas_config, layer_name=None):
     hand them to gemm-ip-gen WITHOUT threading them through hls4ml's gemm_config.
 
     Reads ``ATLASConfig.Model.<knob>`` (model-wide) then ``ATLASConfig.LayerName.<name>.
-    <knob>`` (per-layer override): PE, SIMD, KTiles, NTiles, ReuseFactor. Returns a dict
-    of the gemm-ip-gen config keys. TODO: Ruthwik change this (temporary debug seam for
-    Pareto sweeps; the real path is proper fold knobs in the tool/config).
+    <knob>`` (per-layer override): PE, SIMD, KTiles, NTiles, ReuseFactor, Strategy.
+    Returns a dict of the gemm-ip-gen config keys. TODO: Ruthwik change this (temporary
+    debug seam for Pareto sweeps; the real path is proper fold knobs in the tool/config).
+
+    Strategy is not a debug knob like the others (it is a real, documented ATLASConfig
+    field — see the module docstring) but is resolved here alongside them since it
+    follows the same Model-then-LayerName pull order. It is validated to
+    `latency`/`resource` (case-insensitive); anything else raises SystemExit naming
+    the layer.
     """
     if not atlas_config:
         return {}
     keymap = {"PE": "pe", "SIMD": "simd", "KTiles": "k_tiles",
-              "NTiles": "n_tiles", "ReuseFactor": "reuse_factor"}
+              "NTiles": "n_tiles", "ReuseFactor": "reuse_factor",
+              "Strategy": "strategy"}
     out = {}
 
     def pull(d):
@@ -140,7 +158,100 @@ def _resolve_gemm_knobs(atlas_config, layer_name=None):
     by_name = atlas_config.get("LayerName")
     if layer_name and isinstance(by_name, dict):
         pull(by_name.get(layer_name))                     # per-layer override
+    # The gemm_config.json item already carries a `strategy` field, but that is
+    # hls4ml's node-manifest echo of HLSConfig `Strategy: GEMM` (a different, opt-in-to-
+    # the-IP concept) — always overwrite it with ATLASConfig's resolved value (default
+    # `latency`) so the generic target sees a real kernel choice, not "gemm".
+    out.setdefault("strategy", "latency")
+    if "strategy" in out:
+        strategy = str(out["strategy"]).lower()
+        if strategy not in ("latency", "resource"):
+            raise SystemExit(
+                f"ATLASConfig Strategy '{out['strategy']}' for layer "
+                f"'{layer_name}' is invalid: must be 'latency' or 'resource'.")
+        out["strategy"] = strategy
     return out
+
+
+def _valid_reuse_factors(n_in, n_out):
+    """hls4ml's reuse-factor rules (fpga_backend._validate_reuse_factor), verbatim:
+    rf must divide n_in*n_out; below n_in the multiplier count must be a multiple of
+    n_out; above n_in, rf must be a multiple of n_in."""
+    import math
+    valid = []
+    for rf in range(1, n_in * n_out + 1):
+        multfactor = min(n_in, rf)
+        multiplier_limit = int(math.ceil((n_in * n_out) / float(multfactor)))
+        ok = ((multiplier_limit % n_out) == 0) or (rf >= n_in)
+        ok = ok and (((rf % n_in) == 0) or (rf < n_in))
+        ok = ok and (((n_in * n_out) % rf) == 0)
+        if ok:
+            valid.append(rf)
+    return valid
+
+
+def _closest_reuse_factor(valid_rf, chosen_rf):
+    """hls4ml's get_closest_reuse_factor: nearest valid value, smaller on ties."""
+    from bisect import bisect_left
+    pos = bisect_left(valid_rf, chosen_rf)
+    if pos == 0:
+        return valid_rf[0]
+    if pos == len(valid_rf):
+        return valid_rf[-1]
+    before, after = valid_rf[pos - 1], valid_rf[pos]
+    return before if (after - chosen_rf) >= (chosen_rf - before) else after
+
+
+def _snap_reuse_factor(name, item):
+    """Apply hls4ml's ReuseFactor validation/snapping to a GEMM manifest item.
+
+    hls4ml's init_dense skips set_closest_reuse_factor for Strategy=GEMM layers, so the
+    raw config value reaches the kernel; the generic resource core then builds the
+    remainder regime with a non-dividing block factor (several x the area of the snapped
+    point). Mirror baseline here: snap, print baseline's warning, keep the request as
+    reuse_factor_requested. gemm-ip-gen's generic combined header reads the snapped value
+    from the manifest (gemm_rf<CONFIG_T>) instead of hls4ml's CONFIG_T::reuse_factor.
+    """
+    n_in = int(item.get("gemm_k", item.get("n_in", 0)) or 0)
+    n_out = int(item.get("gemm_n", item.get("n_out", 0)) or 0)
+    chosen = int(item.get("reuse_factor", 1) or 1)
+    item["reuse_factor_requested"] = chosen
+    if n_in <= 0 or n_out <= 0:
+        return
+    valid = _valid_reuse_factors(n_in, n_out)
+    if chosen in valid:
+        return
+    closest = _closest_reuse_factor(valid, chosen)
+    print(f'WARNING: Invalid ReuseFactor={chosen} in layer "{name}".'
+          f'Using ReuseFactor={closest} instead. Valid ReuseFactor(s): '
+          f'{",".join(map(str, valid))}.')
+    item["reuse_factor"] = closest
+
+
+def _needs_dataflow_pipeline(hls_config, atlas_config):
+    """True if any GEMM layer resolves to Target generic + ATLASConfig Strategy
+    resource.
+
+    hls4ml's SetPipelineStyle (auto mode) only emits the top-level `#pragma HLS
+    DATAFLOW` when some layer's hls4ml Strategy is 'resource' — but ATLAS GEMM
+    layers carry hls4ml Strategy 'gemm', so a generic-resource kernel never
+    triggers it and instead gets flattened by a function-level PIPELINE pragma.
+    Checks the same GEMM layers hls4ml would (LayerName > Model, HLSConfig
+    Strategy == 'GEMM') against ATLASConfig's resolved Target/Strategy for that
+    layer (LayerName > Model).
+    """
+    if not hls_config:
+        return False
+    model_gemm = str(hls_config.get("Model", {}).get("Strategy", "")).lower() == "gemm"
+    by_name = hls_config.get("LayerName") or {}
+    checkpoints = [None] if model_gemm else []
+    checkpoints += [n for n, c in by_name.items()
+                    if isinstance(c, dict) and str(c.get("Strategy", "")).lower() == "gemm"]
+    for name in checkpoints:
+        if (_resolve_gemm_target(atlas_config, layer_name=name) == "generic"
+                and _resolve_gemm_knobs(atlas_config, layer_name=name).get("strategy") == "resource"):
+            return True
+    return False
 
 
 def _resolve_atlas_backend(atlas_config, fallback):
@@ -224,6 +335,8 @@ def _generate_gemm_packages(gemm_config_path, pkg, atlas_config, backend):
         # DEBUG: merge per-layer mvau fold knobs (PE/SIMD/tiles/RF) from ATLASConfig into
         # the node dict so gemm-ip-gen picks them up. TODO: Ruthwik change this.
         manifest[name].update(_resolve_gemm_knobs(atlas_config, layer_name=name))
+        if t == "generic":
+            _snap_reuse_factor(name, manifest[name])
 
     # Validate every distinct target against the run backend's tool.
     want_tool = _BACKEND_TOOL.get(str(backend).lower())
@@ -265,13 +378,13 @@ def _generate_gemm_packages(gemm_config_path, pkg, atlas_config, backend):
         subdirs[t] = out
         print(f"    package ({t}, {len(sub)} layer(s)) -> {out}")
     # Ordered layer list (name, id, target, func) for the unified per-id dispatch header.
-    # func distinguishes the two-operand (gemm_stream) IPs from the weightless ones so
+    # func distinguishes the two-operand (gemm_stream) IPs from the const-weight ones so
     # combine.py can emit the two-operand dispatch: a layer whose weights are not baked
     # into the core (weights_in_core False) is a runtime-B two-operand node.
     layer_specs = [{"name": name, "id": manifest[name].get("gemm_ip_index"),
                     "target": layer_target[name],
                     "func": "stream" if not manifest[name].get("weights_in_core")
-                            else "stream_weightless"} for name in layers]
+                            else "stream_const_weights"} for name in layers]
     _merge_gemm_packages(pkg, subdirs, layer_specs)
     print(f"    merged package -> {pkg}")
 
@@ -303,7 +416,7 @@ def _merge_gemm_packages(pkg, subdirs, layer_specs):
     # gemm_ip_combined.h: ONE header routing each layer's gemm call to its IP by config
     # id (generic/behavioral -> soft primary; each blackbox IP -> its per-IP entry).
     # (Not a naive include-merge of each subdir header: those share a guard and both
-    # define gemm_stream_weightless, so the blackbox path was silently dropped.)
+    # define gemm_stream_const_weights, so the blackbox path was silently dropped.)
     sys.path.insert(0, str(WORKSPACE / "gemm-ip-gen" / "src"))
     from gemm_ip.combine import unified_combined_header
     (pkg / "gemm_ip_combined.h").write_text(unified_combined_header(layer_specs))
@@ -427,6 +540,18 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
         hls_config = hls4ml.utils.config_from_keras_model(model, backend=backend, granularity="name")
         hls_config.setdefault("Model", {})["Strategy"] = "GEMM"
 
+    # A generic-resource GEMM layer needs the top-level DATAFLOW pragma (hls4ml's
+    # auto PipelineStyle only sets it when a layer's hls4ml Strategy is 'resource',
+    # never 'gemm') or it gets flattened by a function-level PIPELINE pragma instead.
+    # Never override an explicit user PipelineStyle.
+    model_hls_cfg = hls_config.setdefault("Model", {})
+    if "PipelineStyle" not in model_hls_cfg and _needs_dataflow_pipeline(hls_config, atlas_config):
+        model_hls_cfg["PipelineStyle"] = "dataflow"
+        print("ATLAS: setting HLSConfig.Model.PipelineStyle: dataflow "
+              "(a GEMM layer resolves to Target generic + ATLASConfig Strategy "
+              "resource, which needs the top-level DATAFLOW pragma to avoid being "
+              "flattened by a function-level PIPELINE pragma)")
+
     print(f"=== [1/3] hls4ml convert + write ({backend}, {io_type}) -> {prj} ===")
     # Export the HLS C++ project once. The exported firmware does not depend on the
     # GEMM IP; the package is pulled in only at Catapult build time via the fixed
@@ -467,8 +592,15 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
             raise
         print(f"    (csim-only: no synthesis report to parse -- {e})")
 
+    verify_failures = []
     if cosim:
         _report_cosim_latency(prj)
+        if not _verify_cosim_vs_csim(prj):
+            verify_failures.append("cosim-vs-csim mismatch")
+    if synth:
+        if not _verify_csynth_log(prj):
+            verify_failures.append("II violation(s) in csynth log")
+        _report_qor(prj)
 
     if impl:
         _run_vivado_impl(prj, part, hls_config)
@@ -477,6 +609,10 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
         _run_vtr(prj, synth)
 
     print(f"=== DONE: {prj} ===")
+    if verify_failures:
+        raise SystemExit(
+            f"[verify] FAILED: {'; '.join(verify_failures)} -- see the "
+            f"[verify] sections above in {prj/'atlas_run.log'}")
     return hls_model
 
 
@@ -545,6 +681,167 @@ puts "IMPL_WHS $whs ns"
 puts "IMPL_FMAX [expr {{1000.0 / ({period} - $wns)}}] MHz"
 puts "IMPL_DONE"
 """
+
+
+def _verify_cosim_vs_csim(prj):
+    """Compare tb_data/rtl_cosim_results.log against tb_data/csim_results.log line by
+    line. A "Pass" cosim status only means the testbench ran to completion -- it says
+    nothing about whether the RTL produced the same numbers as csim. Returns True iff
+    the files exist and are bit-exact."""
+    prj = Path(prj)
+    print("=== [verify] cosim vs csim ===")
+    csim_f = prj / "tb_data" / "csim_results.log"
+    cosim_f = prj / "tb_data" / "rtl_cosim_results.log"
+    missing = [str(f) for f in (csim_f, cosim_f) if not f.exists()]
+    if missing:
+        print(f"    FAILED: missing {', '.join(missing)}")
+        return False
+
+    csim_lines = csim_f.read_text(errors="ignore").splitlines()
+    cosim_lines = cosim_f.read_text(errors="ignore").splitlines()
+    n = max(len(csim_lines), len(cosim_lines))
+    first_mismatch = None
+    mismatches = 0
+    for i in range(n):
+        a = csim_lines[i] if i < len(csim_lines) else None
+        b = cosim_lines[i] if i < len(cosim_lines) else None
+        if a != b:
+            mismatches += 1
+            if first_mismatch is None:
+                first_mismatch = i
+    if mismatches:
+        print(f"    MISMATCH: {mismatches} of {n} rows differ (first at row {first_mismatch})")
+        return False
+    print(f"    bit-exact: {n} rows")
+    return True
+
+
+# Patterns for the csynth-log grep: (label, regex, severity). Severity "fail" makes
+# the run exit non-zero; "info" is reported but does not fail the run.
+_CSYNTH_LOG_PATTERNS = [
+    ("Lower bound of II / HLS 200-880 (II violations)",
+     re.compile(r"Lower bound of II|HLS 200-880"), "fail"),
+    ("HLS 214-273 (INLINE into dataflow)", re.compile(r"HLS 214-273"), "info"),
+    ("HLS 214-114/214-169 (non-canonical dataflow statements)",
+     re.compile(r"HLS 214-114|HLS 214-169"), "info"),
+    ("HLS 200-471 (dataflow form checks)", re.compile(r"HLS 200-471"), "info"),
+    ("ERROR", re.compile(r"\bERROR\b"), "info"),
+]
+
+
+def _verify_csynth_log(prj):
+    """Grep the Vitis HLS csynth log(s) for the warning/error classes that a plain
+    "cosim: Pass" doesn't surface -- most importantly hidden II violations. Returns
+    True iff no II violation was found (other categories are informational)."""
+    prj = Path(prj)
+    print("=== [verify] csynth log ===")
+    logs = [p for p in (prj / "vitis_hls.log",
+                         prj / "myproject_prj" / "solution1" / "solution1.log")
+            if p.exists()]
+    if not logs:
+        print("    skipped: no vitis_hls.log / solution1.log found.")
+        return True
+
+    ok = True
+    for label, pat, severity in _CSYNTH_LOG_PATTERNS:
+        count = 0
+        first = None
+        for log in logs:
+            for lineno, line in enumerate(log.read_text(errors="ignore").splitlines(), 1):
+                if pat.search(line):
+                    count += 1
+                    if first is None:
+                        first = f"{log}:{lineno}: {line.strip()}"
+        if count:
+            print(f"    {label}: {count}")
+            print(f"        first: {first}")
+            if severity == "fail":
+                ok = False
+        else:
+            print(f"    {label}: 0")
+    return ok
+
+
+# Modules to include in the QoR table beyond the top-level myproject.
+_QOR_MODULE_GLOBS = ("gemm_stream", "_drain", "_core_wrapper", "transpose", "softmax")
+
+
+def _qor_short_name(xml_path):
+    """myproject_<name>_csynth.xml -> <name>, stripped from the first _array/_ap_fixed
+    onward (those suffixes just encode the C++ template args, not a distinct module)."""
+    n = xml_path.name[:-len("_csynth.xml")]
+    if n.startswith("myproject_"):
+        n = n[len("myproject_"):]
+    elif n == "myproject":
+        n = "myproject (top)"
+    for cut in ("_array", "_ap_fixed"):
+        idx = n.find(cut)
+        if idx != -1:
+            n = n[:idx]
+    return n
+
+
+def _qor_field(text, tag):
+    m = re.search(rf"<{tag}>([^<]*)</{tag}>", text)
+    return m.group(1) if m else None
+
+
+def _report_qor(prj):
+    """Per-IP QoR table (II, latency, LUT, FF, DSP, BRAM_18K) read from the csynth XML
+    reports, for the top-level design and every GEMM/attention submodule. A synth run
+    that looks clean in the log can still have hidden II blowups or resource surprises
+    in one submodule -- this is the per-IP view that catches those."""
+    prj = Path(prj)
+    print("=== [verify] QoR (csynth) ===")
+    report_dir = prj / "myproject_prj" / "solution1" / "syn" / "report"
+    if not report_dir.is_dir():
+        print(f"    skipped: no report dir at {report_dir}")
+        return None
+
+    xmls = []
+    top = report_dir / "myproject_csynth.xml"
+    if top.exists():
+        xmls.append(top)
+    for pat in _QOR_MODULE_GLOBS:
+        xmls.extend(sorted(report_dir.glob(f"*{pat}*_csynth.xml")))
+
+    rows = []
+    seen = set()
+    # Put the top-level report first, then the rest, deduped by short name.
+    ordered = ([top] if top.exists() else []) + [x for x in xmls if x != top]
+    for x in ordered:
+        name = _qor_short_name(x)
+        if name in seen or not x.exists():
+            continue
+        seen.add(name)
+        text = x.read_text(errors="ignore")
+        rows.append({
+            "module": name,
+            "II": _qor_field(text, "Interval-max"),
+            "latency": _qor_field(text, "Best-caseLatency"),
+            "LUT": _qor_field(text, "LUT"),
+            "FF": _qor_field(text, "FF"),
+            "DSP": _qor_field(text, "DSP"),
+            "BRAM_18K": _qor_field(text, "BRAM_18K"),
+        })
+
+    if not rows:
+        print(f"    skipped: no csynth.xml reports found under {report_dir}")
+        return None
+
+    top_rows = [r for r in rows if r["module"] == "myproject (top)"]
+    other_rows = sorted((r for r in rows if r["module"] != "myproject (top)"),
+                         key=lambda r: r["module"])
+    rows = top_rows + other_rows
+
+    hdr = f"    {'module':<40} {'II':>6} {'latency':>8} {'LUT':>8} {'FF':>8} {'DSP':>6} {'BRAM_18K':>8}"
+    print(hdr)
+    for r in rows:
+        def fmt(v):
+            return v if v is not None else "?"
+        print(f"    {r['module']:<40} {fmt(r['II']):>6} {fmt(r['latency']):>8} "
+              f"{fmt(r['LUT']):>8} {fmt(r['FF']):>8} {fmt(r['DSP']):>6} {fmt(r['BRAM_18K']):>8}")
+    return rows
 
 
 def _report_cosim_latency(prj):
