@@ -55,15 +55,32 @@ handed to hls4ml. It carries ATLAS-orchestration knobs:
     ATLASConfig:
       Target: generic
 
+Beyond Target/Backend (runner-owned, above), every other ATLASConfig key
+(Model-wide default, LayerName override) is a per-layer knob owned by the
+resolved gemm-ip-gen *target*, not by this runner — the target declares its own
+knob set (name, type, validation) and this runner passes values through
+unmodified. See `python -m gemm_ip --describe <target>` for a given target's
+knobs (e.g. mvau's FoldAxis/NTiles/KTiles/PE/SIMD, generic's Strategy).
+An ATLASConfig key that is not one of the resolved
+target's declared knobs is a hard error naming the layer, the target, and the
+valid knob names. Per-knob type/enum validation (e.g. FoldAxis must be
+n/k/kn) is the target's job (raised from gemm-ip-gen), not this runner's.
+
+ReuseFactor is not an ATLASConfig knob of any target: hls4ml writes it into the GEMM
+manifest straight from HLSConfig.ReuseFactor, this runner passes that value through
+untouched, and each gemm-ip-gen target legalizes it internally (e.g. the generic
+target snaps it to hls4ml's valid-RF rule; mvau's geometry legalizes it from the
+manifest).
+
 Strategy selects the generic target's kernel: `latency` (default) or `resource`,
-resolved per layer (LayerName > Model), case-insensitive; any other value is a hard
-error. This is distinct from the hls4ml-side HLSConfig `Strategy: GEMM`, which is what
-routes a layer to the IP in the first place — the ATLASConfig `Strategy` only picks
-which generic kernel that IP uses. When a GEMM layer resolves to Target generic with
-Strategy resource, run_atlas_flow also sets HLSConfig.Model.PipelineStyle: dataflow
-(unless the user already set it) — hls4ml's auto pipeline style only emits the
-top-level DATAFLOW pragma for an hls4ml-Strategy 'resource' layer, never a 'gemm' one,
-so without this the resource kernel gets flattened by a function-level PIPELINE
+resolved per layer (LayerName > Model). This is distinct from the hls4ml-side
+HLSConfig `Strategy: GEMM`, which is what routes a layer to the IP in the first
+place — the ATLASConfig `Strategy` only picks which generic kernel that IP uses.
+When a GEMM layer resolves to Target generic with Strategy resource,
+run_atlas_flow also sets HLSConfig.Model.PipelineStyle: dataflow (unless the
+user already set it) — hls4ml's auto pipeline style only emits the top-level
+DATAFLOW pragma for an hls4ml-Strategy 'resource' layer, never a 'gemm' one, so
+without this the resource kernel gets flattened by a function-level PIPELINE
 pragma.
 
 Target selects the gemm-ip-gen target to generate; it is user-supplied and REQUIRED
@@ -127,105 +144,58 @@ def _resolve_gemm_target(atlas_config, layer_name=None):
     return atlas_config.get("Target")  # bare-shorthand form (model-wide)
 
 
-def _resolve_gemm_knobs(atlas_config, layer_name=None):
-    """DEBUG: per-layer mvau fold/tiling knobs from ATLASConfig, so run_atlas_flow can
-    hand them to gemm-ip-gen WITHOUT threading them through hls4ml's gemm_config.
+def _resolve_gemm_knobs(atlas_config, layer_name, target):
+    """Pass through this layer's ATLASConfig knobs to gemm-ip-gen, unmodified.
 
-    Reads ``ATLASConfig.Model.<knob>`` (model-wide) then ``ATLASConfig.LayerName.<name>.
-    <knob>`` (per-layer override): PE, SIMD, KTiles, NTiles, ReuseFactor, Strategy.
-    Returns a dict of the gemm-ip-gen config keys. TODO: Ruthwik change this (temporary
-    debug seam for Pareto sweeps; the real path is proper fold knobs in the tool/config).
+    Reads ``ATLASConfig.Model.<Knob>`` (model-wide) then ``ATLASConfig.LayerName.
+    <name>.<Knob>`` (per-layer override, applied on top). Every key here except
+    Target/Backend (runner-owned; resolved separately by ``_resolve_gemm_target`` /
+    ``_resolve_atlas_backend``) is a knob owned by *target*: this runner maps its
+    ATLASConfig CamelCase name to the target's declared manifest key (from
+    ``gemm_ip --describe target``) and forwards the value as-is — no per-knob
+    validation here, that is the target's job (``Target.validate_knobs``, raised
+    from gemm-ip-gen at package time).
 
-    Strategy is not a debug knob like the others (it is a real, documented ATLASConfig
-    field — see the module docstring) but is resolved here alongside them since it
-    follows the same Model-then-LayerName pull order. It is validated to
-    `latency`/`resource` (case-insensitive); anything else raises SystemExit naming
-    the layer.
+    A key that is not a declared knob of *target* is a hard error (SystemExit)
+    naming the layer, the target, and the valid knob names -- this is what keeps
+    this runner agnostic of any given target's knob set.
     """
     if not atlas_config:
         return {}
-    keymap = {"PE": "pe", "SIMD": "simd", "KTiles": "k_tiles",
-              "NTiles": "n_tiles", "ReuseFactor": "reuse_factor",
-              "Strategy": "strategy"}
+    # Runner-owned keys: resolved elsewhere, never treated as a target knob.
+    _runner_keys = {"Target", "Backend"}
+    knob_defs = _describe_target(target).get("knobs", [])
+    name_to_key = {k["name"]: k["key"] for k in knob_defs}
     out = {}
 
-    def pull(d):
-        if isinstance(d, dict):
-            for src, dst in keymap.items():
-                if d.get(src) is not None:
-                    out[dst] = d[src]
-    pull(atlas_config.get("Model"))                       # model-wide default
+    def pull(d, strict):
+        if not isinstance(d, dict):
+            return
+        for src, value in d.items():
+            if src in _runner_keys or value is None:
+                continue
+            if src not in name_to_key:
+                if not strict:
+                    continue      # Model-wide knob for some other layer's target
+                valid = ", ".join(sorted(name_to_key)) or "(none)"
+                raise SystemExit(
+                    f"ATLASConfig '{src}' for layer '{layer_name}' is not a knob of "
+                    f"target '{target}'. Valid knobs for '{target}': {valid}.")
+            out[name_to_key[src]] = value
+    # Model-wide knobs may belong to any target in the model, so an undeclared one is
+    # skipped here; a per-layer knob names one layer and therefore one target, so an
+    # undeclared one is an error.
+    pull(atlas_config.get("Model"), strict=False)
     by_name = atlas_config.get("LayerName")
     if layer_name and isinstance(by_name, dict):
-        pull(by_name.get(layer_name))                     # per-layer override
-    # The gemm_config.json item already carries a `strategy` field, but that is
-    # hls4ml's node-manifest echo of HLSConfig `Strategy: GEMM` (a different, opt-in-to-
-    # the-IP concept) — always overwrite it with ATLASConfig's resolved value (default
-    # `latency`) so the generic target sees a real kernel choice, not "gemm".
-    out.setdefault("strategy", "latency")
-    if "strategy" in out:
-        strategy = str(out["strategy"]).lower()
-        if strategy not in ("latency", "resource"):
-            raise SystemExit(
-                f"ATLASConfig Strategy '{out['strategy']}' for layer "
-                f"'{layer_name}' is invalid: must be 'latency' or 'resource'.")
-        out["strategy"] = strategy
+        pull(by_name.get(layer_name), strict=True)
+    # Declared defaults fill anything ATLASConfig left unset. (For generic this is what
+    # replaces the gemm_config.json item's `strategy`, which is only hls4ml's echo of
+    # HLSConfig `Strategy: GEMM`, with a real kernel choice.)
+    for k in knob_defs:
+        if "default" in k and k["default"] is not None:
+            out.setdefault(k["key"], k["default"])
     return out
-
-
-def _valid_reuse_factors(n_in, n_out):
-    """hls4ml's reuse-factor rules (fpga_backend._validate_reuse_factor), verbatim:
-    rf must divide n_in*n_out; below n_in the multiplier count must be a multiple of
-    n_out; above n_in, rf must be a multiple of n_in."""
-    import math
-    valid = []
-    for rf in range(1, n_in * n_out + 1):
-        multfactor = min(n_in, rf)
-        multiplier_limit = int(math.ceil((n_in * n_out) / float(multfactor)))
-        ok = ((multiplier_limit % n_out) == 0) or (rf >= n_in)
-        ok = ok and (((rf % n_in) == 0) or (rf < n_in))
-        ok = ok and (((n_in * n_out) % rf) == 0)
-        if ok:
-            valid.append(rf)
-    return valid
-
-
-def _closest_reuse_factor(valid_rf, chosen_rf):
-    """hls4ml's get_closest_reuse_factor: nearest valid value, smaller on ties."""
-    from bisect import bisect_left
-    pos = bisect_left(valid_rf, chosen_rf)
-    if pos == 0:
-        return valid_rf[0]
-    if pos == len(valid_rf):
-        return valid_rf[-1]
-    before, after = valid_rf[pos - 1], valid_rf[pos]
-    return before if (after - chosen_rf) >= (chosen_rf - before) else after
-
-
-def _snap_reuse_factor(name, item):
-    """Apply hls4ml's ReuseFactor validation/snapping to a GEMM manifest item.
-
-    hls4ml's init_dense skips set_closest_reuse_factor for Strategy=GEMM layers, so the
-    raw config value reaches the kernel; the generic resource core then builds the
-    remainder regime with a non-dividing block factor (several x the area of the snapped
-    point). Mirror baseline here: snap, print baseline's warning, keep the request as
-    reuse_factor_requested. gemm-ip-gen's generic combined header reads the snapped value
-    from the manifest (gemm_rf<CONFIG_T>) instead of hls4ml's CONFIG_T::reuse_factor.
-    """
-    n_in = int(item.get("gemm_k", item.get("n_in", 0)) or 0)
-    n_out = int(item.get("gemm_n", item.get("n_out", 0)) or 0)
-    chosen = int(item.get("reuse_factor", 1) or 1)
-    item["reuse_factor_requested"] = chosen
-    if n_in <= 0 or n_out <= 0:
-        return
-    valid = _valid_reuse_factors(n_in, n_out)
-    if chosen in valid:
-        return
-    closest = _closest_reuse_factor(valid, chosen)
-    print(f'WARNING: Invalid ReuseFactor={chosen} in layer "{name}".'
-          f'Using ReuseFactor={closest} instead. Valid ReuseFactor(s): '
-          f'{",".join(map(str, valid))}.')
-    item["reuse_factor"] = closest
 
 
 def _needs_dataflow_pipeline(hls_config, atlas_config):
@@ -248,8 +218,10 @@ def _needs_dataflow_pipeline(hls_config, atlas_config):
     checkpoints += [n for n, c in by_name.items()
                     if isinstance(c, dict) and str(c.get("Strategy", "")).lower() == "gemm"]
     for name in checkpoints:
-        if (_resolve_gemm_target(atlas_config, layer_name=name) == "generic"
-                and _resolve_gemm_knobs(atlas_config, layer_name=name).get("strategy") == "resource"):
+        target = _resolve_gemm_target(atlas_config, layer_name=name)
+        if (target == "generic"
+                and _resolve_gemm_knobs(atlas_config, layer_name=name, target=target)
+                .get("strategy") == "resource"):
             return True
     return False
 
@@ -332,11 +304,9 @@ def _generate_gemm_packages(gemm_config_path, pkg, atlas_config, backend):
                 "ATLASConfig.Model.Target (and/or ATLASConfig.LayerName."
                 f"{name}.Target).")
         layer_target[name] = t
-        # DEBUG: merge per-layer mvau fold knobs (PE/SIMD/tiles/RF) from ATLASConfig into
-        # the node dict so gemm-ip-gen picks them up. TODO: Ruthwik change this.
-        manifest[name].update(_resolve_gemm_knobs(atlas_config, layer_name=name))
-        if t == "generic":
-            _snap_reuse_factor(name, manifest[name])
+        # Merge this layer's ATLASConfig knobs (target-declared; see
+        # _resolve_gemm_knobs) into the node dict so gemm-ip-gen picks them up.
+        manifest[name].update(_resolve_gemm_knobs(atlas_config, layer_name=name, target=t))
 
     # Validate every distinct target against the run backend's tool.
     want_tool = _BACKEND_TOOL.get(str(backend).lower())
@@ -401,6 +371,11 @@ def _run_gemm_ip(target, config_path, out_dir):
     if r.returncode != 0:
         sys.stderr.write(r.stdout[-2000:] + "\n" + r.stderr[-2000:] + "\n")
         raise SystemExit(f"gemm-ip-gen failed for target '{target}' (rc={r.returncode})")
+    # Surface the generator's diagnostics on success too: ReuseFactor legalization and
+    # padding warnings are printed there, and the user must see them in the run log.
+    for line in (r.stdout + r.stderr).splitlines():
+        if line.startswith("WARNING") or "warning" in line.lower():
+            print(f"    [gemm-ip-gen/{target}] {line}")
 
 
 def _merge_gemm_packages(pkg, subdirs, layer_specs):
@@ -641,8 +616,12 @@ def _run_vivado_impl(prj, part, hls_config):
     tcl = impl_dir / "impl.tcl"
     tcl.write_text(_VIVADO_IMPL_TCL.format(part=part, period=period))
     r = subprocess.run(
-        ["vivado", "-mode", "batch", "-source", str(tcl), "-tclargs", str(impl_dir),
-         "-nojournal", "-log", str(impl_dir / "vivado.log")],
+        # -tclargs must be LAST: Vivado treats every argument after it as an argument
+        # to the sourced Tcl script, so -nojournal/-log have to precede it -- placed
+        # after, they were silently swallowed as (unused) tclargs and Vivado fell back
+        # to writing vivado.log/.jou into its cwd instead of impl/vivado.log.
+        ["vivado", "-mode", "batch", "-nojournal", "-log", str(impl_dir / "vivado.log"),
+         "-source", str(tcl), "-tclargs", str(impl_dir)],
         cwd=str(rtl), text=True, capture_output=True)
     out = r.stdout + r.stderr
     line = {}
