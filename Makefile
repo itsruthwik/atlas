@@ -18,13 +18,26 @@ PYTHON ?= python3
 VENV3  := .venv
 VENV2  := .venv-keras2
 
-.PHONY: help submodules venv venv-keras2 clean-venvs
+.PHONY: help setup submodules venv venv-keras2 clean-venvs
 
 help:
+	@echo "make setup         - submodules + $(VENV3) (add KERAS2=1 to also build $(VENV2))"
 	@echo "make submodules   - init/update all git submodules"
 	@echo "make venv         - create $(VENV3) (Keras-3 / HGQ2 frontend + gemm-ip-gen)"
 	@echo "make venv-keras2  - create $(VENV2) (legacy Keras-2 frontend + gemm-ip-gen)"
 	@echo "make clean-venvs  - remove $(VENV3) and $(VENV2)"
+
+# One-shot setup: fetch submodules, then build the Keras-3/HGQ2 venv. The legacy
+# Keras-2 venv is built only when KERAS2 is passed (e.g. `make setup KERAS2=1`).
+# Prerequisites run left-to-right; submodules must be present before the venvs
+# install the editable submodule packages, so do not run this with -j.
+SETUP_DEPS := submodules venv
+ifdef KERAS2
+SETUP_DEPS += venv-keras2
+endif
+
+setup: $(SETUP_DEPS)
+	@echo "setup complete: $(SETUP_DEPS)"
 
 submodules:
 	git submodule update --init --recursive
