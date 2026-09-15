@@ -1,0 +1,83 @@
+KerasJson: ../keras/mlp.json
+KerasH5: ../keras/mlp_weights.h5
+InputData: ../data/mlp_input.dat
+OutputPredictions: ../data/mlp_output.dat
+Backend: Vitis
+Part: xcve2802-vsvh1760-2MP-e-S
+IOType: io_stream
+OutputDir: mlp_mvau_vitis
+ClockPeriod: 5
+HLSConfig:
+  Model:
+    Precision:
+      default: fixed<16,6,RND,WRAP,0>
+    ReuseFactor: 1
+    Strategy: Resource
+    BramFactor: 1000000000
+    TraceOutput: false
+  LayerName:
+    mlp_in:
+      Trace: false
+      Precision:
+        result: fixed<8,4,RND,WRAP,0>
+        accum: fixed<16,6,RND,WRAP,0>
+    in_q:
+      Trace: false
+      Precision:
+        result: fixed<8,4,RND,WRAP,0>
+        table: fixed<18,8,RND,WRAP,0>
+        accum: fixed<16,6,RND,WRAP,0>
+      ReuseFactor: 1
+      TableSize: 1024
+    fc1:
+      Strategy: GEMM
+      Trace: false
+      Precision:
+        result: fixed<16,6,RND,WRAP,0>
+        weight: fixed<8,8,RND,WRAP,0>
+        bias: fixed<8,8,RND,WRAP,0>
+        accum: fixed<16,6,RND,WRAP,0>
+    relu1:
+      Trace: false
+      Precision:
+        result: fixed<8,4,RND,WRAP,0>
+        table: fixed<18,8,RND,WRAP,0>
+        accum: fixed<16,6,RND,WRAP,0>
+      ReuseFactor: 1
+      TableSize: 1024
+    fc2:
+      Strategy: GEMM
+      Trace: false
+      Precision:
+        result: fixed<16,6,RND,WRAP,0>
+        weight: fixed<8,8,RND,WRAP,0>
+        bias: fixed<8,8,RND,WRAP,0>
+        accum: fixed<16,6,RND,WRAP,0>
+    relu2:
+      Trace: false
+      Precision:
+        result: fixed<8,4,RND,WRAP,0>
+        table: fixed<18,8,RND,WRAP,0>
+        accum: fixed<16,6,RND,WRAP,0>
+      ReuseFactor: 1
+      TableSize: 1024
+    head:
+      Strategy: GEMM
+      Trace: false
+      Precision:
+        result: fixed<16,6,RND,WRAP,0>
+        weight: fixed<8,8,RND,WRAP,0>
+        bias: fixed<8,8,RND,WRAP,0>
+        accum: fixed<16,6,RND,WRAP,0>
+    out:
+      Trace: false
+      Precision:
+        result: fixed<16,6,RND,WRAP,0>
+        table: fixed<18,8,RND,WRAP,0>
+        accum: fixed<16,6,RND,WRAP,0>
+      ReuseFactor: 1
+      TableSize: 1024
+ATLASConfig:
+  Model:
+    Backend: vitis
+    Target: mvau

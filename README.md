@@ -11,13 +11,11 @@ The frontend emits HLS C with GEMM IP calls plus a specification for every GEMM;
 backend turns those specifications into hardblock IP and scheduling metadata. Both feed
 a standard HLS tool (Catapult/Vitis) and then implementation (VTR/Vivado).
 
-
 The frontend and backend meet at a GEMM specification — `(M, N, K)`, precisions, interface
 (`io_stream` | `io_parallel`) and input mode (weight-stationary | dual-dynamic).
 The frontend is independent of the hardblock; the backend is independent of the model.
 [`docs/gemm-contract.md`](docs/gemm-contract.md) documents that seam: what crosses it, which
 side owns each decision, and where the two currently disagree.
-
 
 ## Layout
 
@@ -31,19 +29,49 @@ side owns each decision, and where the two currently disagree.
 
 ```bash
 git clone https://github.com/itsruthwik/atlas.git && cd atlas
-```
-
-```bash
 make setup
 ```
 
+# Examples:
 
-The EDA toolchain (Catapult / Vitis / VTR) is provided by your shell, not by the venvs.
+## Running live models
 
+Models in [`example/`](example/) can be directly run
+each dumps the pre-codegen graph by default and runs the full flow with `--flow`:
 
+```bash
+.venv/bin/python example/mlp3.py           # graph only, no EDA tool
+.venv/bin/python example/mlp3.py --flow    # full GEMM flow
+```
 
+## Running a config through the flow
 
-Enabling the GEMM path for a layer in an hls4ml config:
+`run_atlas_flow.py` drives a design from a standard hls4ml config (YAML/JSON). The
+`configs/` tree carries ready-to-run MLP configs for both frontends — pick the frontend's
+venv, and select the frontend with `-k3` (HGQ2, default) or `-k2` (QKeras legacy):
+
+HGQ2 (Keras-3) — `.venv`, `-k3`:
+
+```bash
+# Vitis baseline (native hls4ml io_stream, no GEMM IP)
+.venv/bin/python run_atlas_flow.py --config configs/hgq2/mlp/config-files/mlp_tiny_baseline_vitis_config.yml
+# GEMM via the mvau target, Vitis
+.venv/bin/python run_atlas_flow.py --config configs/hgq2/mlp/config-files/mlp_tiny_mvau_vitis_config.yml
+```
+
+QKeras (Keras-2 legacy) — `.venv-keras2`, `-k2`:
+
+```bash
+# Vitis baseline (native hls4ml io_stream, no GEMM IP)
+.venv-keras2/bin/python run_atlas_flow.py -k2 --config configs/qkeras/mlp/config-files/mlp_baseline_vitis_config.yml
+# GEMM via the mvau target, Vitis
+.venv-keras2/bin/python run_atlas_flow.py -k2 --config configs/qkeras/mlp/config-files/mlp_mvau_vitis_config.yml
+```
+
+Add `--graph-only` to stop before codegen;
+`--no-csim` / `--no-synth` / `--skip-cosim` trim the flow stages.
+
+## Enabling the GEMM path for a layer in an hls4ml config:
 
 ```python
 config['LayerName'][layer]['Strategy'] = 'GEMM'
@@ -51,8 +79,7 @@ config['LayerName'][layer]['Strategy'] = 'GEMM'
 
 `Strategy: 'GEMM'` is the single opt-in, and resolves at `Model`, `LayerType` or `LayerName`
 level — so a model-wide default is just `config['Model']['Strategy'] = 'GEMM'`. Supported for
-Dense, Conv1D, Conv2D and EinsumDense; 
-conv layers require `io_stream`, `channels_last`,
+Dense, Conv1D, Conv2D and EinsumDense; conv layers require `io_stream`, `channels_last`,
 stride 1, valid padding and no dilation, and anything outside that is rejected with an error.
 
 Selecting the gemm-ip-gen target (`ATLASConfig`) — when driving a design through
@@ -73,14 +100,13 @@ ATLASConfig:
 `Backend` and `Target` follow an all-or-nothing rule: specify both, or neither. If
 neither is given, the flow defaults to `Backend: Vitis` + `Target: generic` (a
 weld-consistent pair), so a GEMM design runs with no `ATLASConfig` at all.
- 
+
 `Target` resolves per layer (`LayerName > Model`); a bare
-`ATLASConfig: { Target: … }` is shorthand for `Model.Target`. 
-`Backend` is model-level (`ATLASConfig.Model.Backend`, else the legacy top-level `Backend`); 
+`ATLASConfig: { Target: … }` is shorthand for `Model.Target`.
+`Backend` is model-level (`ATLASConfig.Model.Backend`, else the legacy top-level `Backend`);
 every resolved `Target` must be welded to that backend's tool (checked against gemm-ip-gen, not a
 hardcoded table), so an incompatible target errors and mixed-tool builds cannot arise.
 Baseline/soft-logic designs emit no GEMM IP and need no `Target`.
-
 
 ## License
 

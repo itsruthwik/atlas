@@ -1,0 +1,37 @@
+# Tiny HGQ2 MLP (7x7 MNIST) — Catapult backend, tensor_slice on every GEMM layer.
+# tensor_slice is the only gemm-ip-gen target welded to the Catapult tool, and ATLAS
+# uses one model-level backend/tool for the whole design, so a Catapult run cannot mix
+# tensor_slice with the vitis-only generic/mvau targets. All GEMM dims < 64.
+# HGQ2 model: precision propagates automatically; do NOT set per-layer precision.
+KerasModel: ../keras/mlp_tiny.keras
+InputData: ../data/mlp_tiny_input.dat
+OutputPredictions: ../data/mlp_tiny_output.dat
+Backend: Catapult
+Part: xcku115-flvb2104-2-i
+IOType: io_stream
+ClockPeriod: 5
+OutputDir: mlp_tiny_mixed_catapult
+HLSConfig:
+  Model:
+    ReuseFactor: 1
+    Strategy: GEMM
+    BramFactor: 1000000000
+    TraceOutput: false
+  LayerName:
+    # fc2's activation input is ufixed<8,2> (unsigned 8-bit); the tensor_slice
+    # int8 core only accepts unsigned operands up to 7 bits (bit 7 would be
+    # read as sign), so gemm-ip-gen packaging rejects it (see
+    # temp_space/gemm-has-bias-tslice/csim_run.log). Owner decision: don't
+    # force fc2 into a GEMM IP -- leave it as ordinary hls4ml soft logic by
+    # overriding its Strategy back to Latency (fc1 keeps Strategy: GEMM from
+    # the Model default and packages fine).
+    fc2:
+      Strategy: Latency
+    # head's input is ufixed<9,3> (unsigned 9-bit) -- also over the int8 core's
+    # unsigned <= 7-bit limit for the same reason as fc2. Only fc1's input/weights
+    # fit the tensor_slice core, so it is the only layer left mapped to a GEMM IP here.
+    head:
+      Strategy: Latency
+ATLASConfig:
+  Model:
+    Target: tensor_slice

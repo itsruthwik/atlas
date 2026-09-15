@@ -7,8 +7,8 @@
 #   make venv-keras2  -> .venv-keras2  legacy Keras-2 frontend  (hls4ml-gemm[testing-keras2])
 #
 # Each venv also carries the gemm-ip-gen backend (its only dependency is numpy, already present
-# in both frontends), so no separate generator venv is needed — run_atlas_flow falls back to the
-# active interpreter when gemm-ip-gen/.venv is absent.
+# in both frontends), so no separate generator venv is needed — run_atlas_flow invokes the
+# generator with the active interpreter.
 #
 # The EDA toolchain (Catapult / Vitis / VTR) is provided by your shell, not by these venvs.
 #

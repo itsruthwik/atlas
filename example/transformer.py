@@ -14,10 +14,10 @@ shapes so it converts and simulates quickly:
 
 Every matmul maps to the ATLAS GEMM IP: the attention Q/K/V/O projections and the two
 FFN Dense layers are const-weight GEMMs, and the per-head QK / AV score/context matmuls
-are two-operand GEMMs (both operands are per-frame activations). The two-operand ones
-can't use the const-weight `generic` target, so the design targets `mvau` model-wide
-(which serves both kinds). LayerNorm, the residual adds and the FFN ReLU stay soft logic.
-BERT's GELU is not in the hls4ml activation set, so the FFN uses ReLU here.
+are two-operand GEMMs (both operands are per-frame activations). gemm-ip-gen's default
+generic Vitis target serves both kinds, so no ATLASConfig is needed. LayerNorm, the
+residual adds and the FFN ReLU stay soft logic. BERT's GELU is not in the hls4ml
+activation set, so the FFN uses ReLU here.
 
 Run with the Keras-3 / HGQ2 frontend (.venv):
 
@@ -43,9 +43,6 @@ NUM_LAYERS = 2
 HLS_CONFIG = {
     'Model': {'Precision': {'default': 'fixed<16,6>'}, 'Strategy': 'GEMM'},
 }
-# mvau serves both the const-weight projections / FFN and the two-operand QK / AV matmuls.
-# ATLAS_CONFIG = {'Model': {'Backend': 'vitis', 'Target': 'mvau'}}
-
 
 def encoder_block(x, i):
     # QAdd (not keras Add) so the residual sums are quantized — bit_exact needs a
@@ -83,9 +80,7 @@ if __name__ == "__main__":
     model = build_model()
     if args.flow:
         run_atlas_flow(model, out_dir, hls_config=HLS_CONFIG, io_type='io_stream',
-                       backend='Vitis', atlas_config=ATLAS_CONFIG,
                        csim=True, synth=True, cosim=True, vtr=False)
     else:
         run_atlas_flow(model, out_dir, hls_config=HLS_CONFIG, io_type='io_stream',
-                       backend='Vitis', atlas_config=ATLAS_CONFIG,
                        dump_graph=True, stop_after_convert=True)

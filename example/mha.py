@@ -5,10 +5,8 @@
 
 Every matmul in the block maps to the ATLAS GEMM IP: the Q/K/V/O projections are
 const-weight GEMMs, and the QK and AV score/context matmuls are two-operand GEMMs (both
-operands are per-frame activations). The two-operand GEMMs cannot use the const-weight
-`generic` target, so this design targets `mvau` model-wide (which serves both kinds);
-that is the one bit of config beyond the CNN/MLP examples. Run with the HGQ2 frontend
-(.venv):
+operands are per-frame activations). gemm-ip-gen's default generic Vitis target serves
+both kinds, so no ATLASConfig is needed. Run with the HGQ2 frontend (.venv):
 
     .venv/bin/python example/mha.py           # graph only: dump the pre-codegen graph (no code, no EDA tool)
     .venv/bin/python example/mha.py --flow    # full flow: Vitis csim + csynth + cosim
@@ -32,9 +30,6 @@ L, D = 8, 16  # sequence length, model / key dim
 HLS_CONFIG = {
     'Model': {'Precision': {'default': 'fixed<16,6>'}, 'Strategy': 'GEMM'},
 }
-# mvau serves both the const-weight projections and the two-operand QK / AV matmuls.
-ATLAS_CONFIG = {'Model': {'Backend': 'vitis', 'Target': 'mvau'}}
-
 
 def build_model():
     inp = keras.layers.Input((L, D))
@@ -54,9 +49,7 @@ if __name__ == "__main__":
     model = build_model()
     if args.flow:
         run_atlas_flow(model, out_dir, hls_config=HLS_CONFIG, io_type='io_stream',
-                       backend='Vitis', atlas_config=ATLAS_CONFIG,
                        csim=True, synth=True, cosim=True, vtr=False)
     else:
         run_atlas_flow(model, out_dir, hls_config=HLS_CONFIG, io_type='io_stream',
-                       backend='Vitis', atlas_config=ATLAS_CONFIG,
                        dump_graph=True, stop_after_convert=True)

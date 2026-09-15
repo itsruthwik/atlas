@@ -1,0 +1,26 @@
+# Tiny HGQ2 MLP (7x7 MNIST) — mixed GEMM targets: mvau on fc1 + fc2 (8-bit weight,
+# <=8-bit activation -> MVU-eligible), generic on head (its input is 9-bit unsigned,
+# over the MVU envelope of <=8 unsigned / <=9 signed). All GEMM dims < 64.
+# HGQ2 model: precision propagates automatically; do NOT set per-layer precision.
+KerasModel: ../keras/mlp_tiny.keras
+InputData: ../data/mlp_tiny_input.dat
+OutputPredictions: ../data/mlp_tiny_output.dat
+Backend: Vitis
+Part: xcve2802-vsvh1760-2MP-e-S
+IOType: io_stream
+ClockPeriod: 5
+OutputDir: mlp_tiny_mixed_vitis
+HLSConfig:
+  Model:
+    ReuseFactor: 1
+    Strategy: GEMM
+    BramFactor: 1000000000
+    TraceOutput: false
+ATLASConfig:
+  Model:
+    Target: generic          # default -> head (9-bit unsigned activation)
+  LayerName:
+    gemm_fc1:
+      Target: mvau
+    gemm_fc2:
+      Target: mvau
