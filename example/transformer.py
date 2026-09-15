@@ -28,14 +28,14 @@ import argparse
 import sys
 from pathlib import Path
 
-import keras
-from hgq.quantizer.config import QuantizerConfig
-from hgq.layers import QMultiHeadAttention, QDense, QLayerNormalization, QAdd, Quantizer
-
 # Find the ATLAS repo root (holds run_atlas_flow.py) by searching upward — no fixed depth.
 sys.path.insert(0, str(next(p for p in Path(__file__).resolve().parents
                             if (p / 'run_atlas_flow.py').exists())))
 from run_atlas_flow import run_atlas_flow  # noqa: E402
+
+import keras
+from hgq.quantizer.config import QuantizerConfig
+from hgq.layers import QMultiHeadAttention, QDense, QLayerNormalization, QAdd, Quantizer
 
 L, D, H, FFN = 8, 32, 2, 64  # tokens, hidden dim, heads, feed-forward dim
 NUM_LAYERS = 2

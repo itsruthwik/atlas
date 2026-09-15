@@ -21,13 +21,15 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import keras
-from hgq.quantizer.config import QuantizerConfig
-from hgq.layers import QConv2D, QDense, QMaxPooling2D
 
 # Find the ATLAS repo root (holds run_atlas_flow.py) by searching upward — no fixed depth.
 sys.path.insert(0, str(next(p for p in Path(__file__).resolve().parents
                             if (p / 'run_atlas_flow.py').exists())))
+from run_atlas_flow import run_atlas_flow  # noqa: E402
+
+import keras
+from hgq.quantizer.config import QuantizerConfig
+from hgq.layers import QConv2D, QDense, QMaxPooling2D
 
 NAME = "cnn_explicit"
 PART = "xcve2802-vsvh1760-2MP-e-S"
@@ -137,8 +139,6 @@ def main(argv=None):
     ap.add_argument('--out-dir', default=None,
                     help='output directory (default: outputs/<script name>/<prj>, relative to cwd)')
     args = ap.parse_args(argv)
-
-    from run_atlas_flow import run_atlas_flow
 
     model = build_model()
 

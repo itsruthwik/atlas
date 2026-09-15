@@ -16,13 +16,13 @@ import argparse
 import sys
 from pathlib import Path
 
-import keras
-from hgq.layers import QDense
-
 # Find the ATLAS repo root (holds run_atlas_flow.py) by searching upward — no fixed depth.
 sys.path.insert(0, str(next(p for p in Path(__file__).resolve().parents
                             if (p / 'run_atlas_flow.py').exists())))
 from run_atlas_flow import run_atlas_flow  # noqa: E402
+
+import keras
+from hgq.layers import QDense
 
 HLS_CONFIG = {
     'Model': {'Precision': {'default': 'fixed<16,6>'}, 'Strategy': 'GEMM'},
