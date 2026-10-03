@@ -7,6 +7,7 @@ See docs/run_atlas_flow.md for the full flow and the ATLASConfig contract.
 
 import argparse
 import contextlib
+import json
 import os
 import re
 import subprocess
@@ -86,14 +87,14 @@ def _resolve_gemm_target(atlas_config, layer_name=None, default=None):
     return default
 
 
-def _resolve_gemm_knobs(atlas_config, layer_name, target):
+def _resolve_gemm_knobs(atlas_config, layer_name, target, tool):
     """Pass this layer's ATLASConfig knobs to gemm-ip-gen (Model then LayerName
     override), mapped to *target*'s declared manifest keys. Unknown per-layer knob
     is a hard error; no value validation here (that's the target's job)."""
     if not atlas_config:
         return {}
     _runner_keys = {"Target", "Backend"}  # never a target knob
-    knob_defs = _describe_target(target).get("knobs", [])
+    knob_defs = _describe_target(target, tool).get("knobs", [])
     name_to_key = {k["name"]: k["key"] for k in knob_defs}
     out = {}
 
@@ -204,6 +205,79 @@ def _deepen_vitis_start_fifos(build_tcl):
     print(f"    [flow] build_prj.tcl: config_dataflow -start_fifo_depth {_VITIS_START_FIFO_DEPTH}")
 
 
+def _merge_compile_definitions(current, incoming, source="package"):
+    """Merge package compile-definition maps.
+
+    Identical values are compatible. AP_INT_MAX_W is a capacity requirement, so
+    mixed packages take the largest value; other conflicting definitions are an
+    integration error rather than an order-dependent choice.
+    """
+    merged = dict(current or {})
+    for name, value in (incoming or {}).items():
+        if name not in merged:
+            merged[name] = value
+        elif name == "AP_INT_MAX_W":
+            try:
+                merged[name] = max(int(merged[name]), int(value))
+            except (TypeError, ValueError) as exc:
+                raise SystemExit(f"invalid AP_INT_MAX_W from {source}: {value!r}") from exc
+        elif merged[name] != value:
+            raise SystemExit(
+                f"conflicting package compile definition {name}: "
+                f"{merged[name]!r} vs {value!r} from {source}")
+    return merged
+
+
+_COMPILE_DEFINITION_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_COMPILE_DEFINITION_VALUE = re.compile(r"^[A-Za-z0-9_+./:-]+$")
+
+
+def _compile_definition_flag(name, value):
+    if not _COMPILE_DEFINITION_NAME.fullmatch(str(name)):
+        raise SystemExit(f"invalid package compile-definition name: {name!r}")
+    if value is None:
+        return f"-D{name}"
+    if isinstance(value, bool):
+        value = int(value)
+    rendered = str(value)
+    if not _COMPILE_DEFINITION_VALUE.fullmatch(rendered):
+        raise SystemExit(f"invalid value for package compile definition {name}: {value!r}")
+    return f"-D{name}={rendered}"
+
+
+def _apply_package_compile_definitions(build_tcl, pkg):
+    """Apply package-declared definitions to hls4ml's Vitis design cflags."""
+    import json
+    manifest_path = Path(pkg) / "integration_manifest.json"
+    if not manifest_path.exists():
+        return
+    manifest = json.loads(manifest_path.read_text())
+    definitions = manifest.get("compile_definitions") or {}
+    if not definitions:
+        return
+    if not isinstance(definitions, dict):
+        raise SystemExit("package compile_definitions must be a JSON object")
+    flags = [_compile_definition_flag(name, value) for name, value in sorted(definitions.items())]
+
+    build_tcl = Path(build_tcl)
+    text = build_tcl.read_text()
+    lines = text.splitlines(keepends=True)
+    assignment = None
+    for index, line in enumerate(lines):
+        if 'set _gemm_cflags "' in line and "-DGEMM_IP_HEADER" in line:
+            assignment = index
+            break
+    if assignment is None:
+        raise SystemExit(
+            "package declares compile definitions but build_prj.tcl has no GEMM design-cflags anchor")
+    missing = [flag for flag in flags if flag not in lines[assignment]]
+    if missing:
+        lines[assignment] = lines[assignment].replace(
+            " -I$_gemm_pkg_dir", " " + " ".join(missing) + " -I$_gemm_pkg_dir", 1)
+        build_tcl.write_text("".join(lines))
+        print(f"    [flow] build_prj.tcl: package compile definitions {' '.join(missing)}")
+
+
 def _generate_gemm_packages(gemm_config_path, pkg, atlas_config, backend, default_target=None):
     """Generate gemm-ip-gen IP package(s) for a GEMM design: one target for the whole
     design -> single call fills `pkg`; multiple targets (same tool) -> partition the
@@ -229,7 +303,8 @@ def _generate_gemm_packages(gemm_config_path, pkg, atlas_config, backend, defaul
         layer_target[name] = t
         manifest[name]["target"] = t
         manifest[name]["tool"] = want_tool
-        manifest[name].update(_resolve_gemm_knobs(atlas_config, layer_name=name, target=t))
+        manifest[name].update(
+            _resolve_gemm_knobs(atlas_config, layer_name=name, target=t, tool=want_tool))
 
     distinct = sorted(set(layer_target.values()))
 
@@ -297,16 +372,21 @@ def _merge_gemm_packages(pkg, subdirs, layer_specs):
     (pkg / "gemm_ip_combined.h").write_text(unified_combined_header(layer_specs))
     # union `cores` lists (tool/flow uniform)
     merged = None
+    compile_definitions = {}
     for t in sorted(subdirs):
         m = json.loads((subdirs[t] / "integration_manifest.json").read_text())
+        compile_definitions = _merge_compile_definitions(
+            compile_definitions, m.get("compile_definitions"), source=f"target {t}")
         if merged is None:
-            merged = {k: v for k, v in m.items() if k != "cores"}
+            merged = {k: v for k, v in m.items() if k not in {"cores", "compile_definitions"}}
             merged["cores"] = []
         for c in m.get("cores", []):
             c = dict(c)
             if "header" in c:  # keep path valid from pkg root
                 c["header"] = f"{t}/{c['header']}"
             merged["cores"].append(c)
+    if compile_definitions:
+        merged["compile_definitions"] = compile_definitions
     (pkg / "integration_manifest.json").write_text(json.dumps(merged, indent=2) + "\n")
     # source each subdir's tcl, relative to this file so paths hold from any cwd
     for fname in ("gemm_ip_sources.tcl", "catapult_gemm_blackboxes.tcl"):
@@ -385,17 +465,28 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
                    csim=True, synth=True, cosim=True, vtr=True, impl=False,
                    keras_json=None, keras_h5=None, part=None, atlas_config=None,
                    stop_after_convert=False, stop_after_write=False, dump_graph=False,
-                   bit_exact=None, clock_period=None):
+                   bit_exact=None, clock_period=None, frontend="keras"):
     """Run one design through hls4ml + gemm-ip-gen + the backend build.
 
-    Provide EITHER a live `model` OR `keras_json`/`keras_h5` (CLI path). hls_config
-    None -> generated with Strategy: GEMM model-wide (needs a live model).
+    ``frontend="keras"`` preserves the original API: provide either a live model or
+    ``keras_json``/``keras_h5``. For a live QONNX model, pass ``frontend="qonnx"``.
+    hls_config None -> generated with Strategy: GEMM model-wide (needs a live model).
     bit_exact=False makes an explicit HLSConfig accum override in `hls_config` stick
     (hls4ml's bit_exact pass otherwise overwrites accum_t from quantizers).
-    Returns the built hls_model.
+    Returns the built hls_model. Every run that reaches codegen writes
+    ``<output_dir>/results.json`` (see ``_write_results``); a run that crashes leaves none.
     """
+    if frontend not in {"keras", "qonnx"}:
+        raise ValueError(f"unsupported frontend {frontend!r}; expected 'keras' or 'qonnx'")
+    if frontend == "qonnx":
+        if model is None:
+            raise ValueError("frontend='qonnx' requires a live QONNX model")
+        if keras_json or keras_h5:
+            raise ValueError("frontend='qonnx' cannot be combined with KerasJson/KerasH5")
+
     prj = Path(output_dir).resolve()
     pkg = prj / "gemm_pkg"
+    (prj / "results.json").unlink(missing_ok=True)   # a crashed run must not leave an old one
 
     # neither Backend nor Target -> Vitis+generic default; exactly one -> hard error
     # below (once we know it's a GEMM design); both -> honored as-is.
@@ -412,7 +503,12 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
     default_target = _DEFAULT_TARGET if not (backend_specified or target_specified) else None
 
     if hls_config is None:
-        hls_config = hls4ml.utils.config_from_keras_model(model, backend=backend, granularity="name")
+        if frontend == "qonnx":
+            hls_config = hls4ml.utils.config_from_onnx_model(
+                model, backend=backend, granularity="name")
+        else:
+            hls_config = hls4ml.utils.config_from_keras_model(
+                model, backend=backend, granularity="name")
         hls_config.setdefault("Model", {})["Strategy"] = "GEMM"
 
     # generic-target GEMM under Vitis needs top-level DATAFLOW (see _needs_dataflow_pipeline).
@@ -428,7 +524,16 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
     print(f"=== [1/3] hls4ml convert + write ({backend}, {io_type}) -> {prj} ===")
     # firmware doesn't depend on the GEMM IP; package pulled in at build time via
     # the fixed $sfd/gemm_pkg convention in build_prj.tcl
-    if model is not None:
+    if frontend == "qonnx":
+        convert_kwargs = {}
+        if bit_exact is not None:
+            convert_kwargs["bit_exact"] = bit_exact
+        if clock_period is not None:
+            convert_kwargs["clock_period"] = clock_period
+        hls_model = hls4ml.converters.convert_from_onnx_model(
+            model, hls_config=hls_config, output_dir=str(prj), backend=backend, io_type=io_type,
+            input_data_tb=input_data_tb, output_data_tb=output_data_tb, part=part, **convert_kwargs)
+    elif model is not None:
         convert_kwargs = {}
         if bit_exact is not None:
             convert_kwargs["bit_exact"] = bit_exact
@@ -463,6 +568,7 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
     # codegen is the deliverable -- nothing downstream runs, no EDA tool needed
     if stop_after_write:
         print(f"=== stop_after_write: HLS code generated -> {prj} ===")
+        _write_results(prj, {"stage": "codegen", "backend": backend, "clock_ns": clock_period})
         return hls_model
 
     # gemm_config.json exists only for Strategy: GEMM; soft-logic baselines skip it.
@@ -479,6 +585,8 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
                 f"(Backend {_DEFAULT_BACKEND} + Target {_DEFAULT_TARGET}).")
         print("=== [2/3] gemm-ip-gen: generate the IP package(s) -> $sfd/gemm_pkg ===")
         _generate_gemm_packages(gemm_config, pkg, atlas_config, backend, default_target)
+        if _BACKEND_TOOL.get(str(backend).lower()) == "vitis":
+            _apply_package_compile_definitions(prj / "build_prj.tcl", pkg)
         if backend == "Vitis":
             _deepen_vitis_start_fifos(prj / "build_prj.tcl")
     else:
@@ -506,8 +614,11 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
         print(f"    (csim-only: no synthesis report to parse -- {e})")
 
     verify_failures = []
+    results = {"stage": "build", "backend": backend, "clock_ns": clock_period,
+               "ran": {"csim": csim, "synth": synth, "cosim": cosim, "vtr": vtr, "impl": impl},
+               "cosim": None, "qor": None, "vtr": None, "impl": None}
     if cosim:
-        _report_cosim_latency(prj)
+        results["cosim"] = _report_cosim_latency(prj)
         if not _verify_cosim_verdict(prj):
             verify_failures.append("RTL cosim did not pass (tool verdict)")
         if not _verify_cosim_vs_csim(prj):
@@ -518,15 +629,19 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
             # above covers correctness); report, don't fail.
             print("    [verify] WARNING: II violation(s) in csynth log (tool relaxed the II; "
                   "see the measured frame interval)")
-        _report_qor(prj)
+        if backend == "Catapult" and not _verify_no_rom_replication(prj):
+            verify_failures.append("ROM/RAM library component replicated (see rtl.rpt)")
+        results["qor"] = _report_qor(prj)
 
     if impl:
-        _run_vivado_impl(prj, part, hls_config)
+        results["impl"] = _run_vivado_impl(prj, part, hls_config)
 
     if vtr:
-        _run_vtr(prj, synth)
+        results["vtr"] = _run_vtr(prj, synth)
 
     print(f"=== DONE: {prj} ===")
+    results["verify_failures"] = verify_failures
+    _write_results(prj, results)
     if verify_failures:
         raise SystemExit(
             f"[verify] FAILED: {'; '.join(verify_failures)} -- see the "
@@ -535,6 +650,22 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
 
 
 _SIMPLE_ATTR = (int, float, str, bool, type(None))
+
+
+def _write_results(prj, results):
+    """<prj>/results.json: the run's measured results, for scripts that sweep or tabulate runs
+    (the log only prints them). Keys: stage ('codegen' | 'build'), backend, clock_ns, and for a
+    build: ran (the steps requested), cosim (latency/interval/batch cycles), qor (csynth rows),
+    vtr (VPR usage + Fmax), impl (Vivado WNS/WHS/Fmax + utilization), verify_failures. A step
+    that did not run or was skipped is None. Callers may add their own keys (e.g. a golden-model
+    verdict) with ``update_results``."""
+    (Path(prj) / "results.json").write_text(json.dumps(results, indent=1, default=str) + "\n")
+
+
+def update_results(prj, **kv):
+    """Merge keys into an existing <prj>/results.json."""
+    f = Path(prj) / "results.json"
+    _write_results(prj, {**json.loads(f.read_text()), **kv})
 
 
 def describe_graph(hls_model, print_table=True, stream=None):
@@ -624,9 +755,9 @@ def _run_vivado_impl(prj, part, hls_config):
     rtl = prj / "myproject_prj" / "solution1" / "syn" / "verilog"
     print("=== [Vivado impl] synth + place + route (real Fmax / routed resources) ===")
     if not rtl.is_dir():
-        print(f"    skipped: no synthesized RTL at {rtl} (run with synthesis)."); return
+        print(f"    skipped: no synthesized RTL at {rtl} (run with synthesis)."); return None
     if shutil.which("vivado") is None:
-        print("    skipped: vivado not on PATH (source the Vivado settings)."); return
+        print("    skipped: vivado not on PATH (source the Vivado settings)."); return None
     part = part or "xcve2802-vsvh1760-2MP-e-S"
     period = 5.0
     try:  # match the HLS clock's ClockPeriod (ns)
@@ -666,6 +797,18 @@ def _run_vivado_impl(prj, part, hls_config):
     else:
         sys.stderr.write(out[-3000:] + "\n")
         print(f"    Vivado impl FAILED (rc={r.returncode}); see {impl_dir/'vivado.log'}")
+        return None
+    util = (impl_dir / "impl_util.rpt").read_text(errors="ignore")
+
+    def _util(row):
+        m = re.search(rf"^\|\s*{row}\s*\|\s*([\d.]+)", util, re.M)
+        return float(m.group(1)) if m else None
+    res = {"wns_ns": float(line["IMPL_WNS"]) if "IMPL_WNS" in line else None,
+           "whs_ns": float(line["IMPL_WHS"]) if "IMPL_WHS" in line else None,
+           "fmax_mhz": float(line["IMPL_FMAX"]), "period_ns": period, "part": part,
+           "slice": _util("SLICE"), "lut": _util("CLB LUTs"), "ff": _util("CLB Registers"),
+           "dsp": _util("DSP Slices") or _util("DSPs") or 0.0, "bram": _util("Block RAM Tile") or 0.0}
+    return res
 
 
 # OOC synth/place/route + timing/util report. Run from syn/verilog for relative
@@ -781,6 +924,48 @@ _CSYNTH_LOG_PATTERNS = [
 ]
 
 
+# rtl.rpt Bill Of Materials row: '<component>(<params>) <area/delay columns...> <Post Alloc>
+# <Post Assign>' (the number of area columns depends on the library).
+_BOM_ROW = re.compile(r"^\s*(\w+)\([^)]*\)(?:\s+-?[\d.]+)+\s+(\d+)\s+(\d+)\s*$")
+# catapult.log MEM-4 / MEM-10 line: one array mapped to one memory component.
+_MEM_MAPPED = re.compile(r"(?:Memory|ROM) Resource '([^']+)' .*mapped to '[\w-]+\.(\w+)'")
+
+
+def _verify_no_rom_replication(prj):
+    """Fail if Catapult instantiated a memory component more often than it mapped arrays to it,
+    i.e. replicated one ROM/RAM per parallel read (e.g. 484 copies of one weight ROM) instead of
+    sharing it. Instances come from the rtl.rpt Bill Of Materials, arrays from the MEM-4/MEM-10
+    lines in catapult.log; only those components are checked, so constant-table lookup operators
+    (mgc_rom_N under [Lib: VIRTUAL], built in logic) are not mistaken for memories.
+    Returns True iff no mapped component has more instances than arrays."""
+    prj = Path(prj)
+    print("=== [verify] ROM/RAM replication guard ===")
+    report = prj / "myproject_prj" / "myproject.v1" / "rtl.rpt"
+    log = prj / "catapult.log"
+    if not report.exists() or not log.exists():
+        print("    skipped: no rtl.rpt / catapult.log (no Catapult synthesis in this run).")
+        return True
+
+    arrays = {}
+    for m in _MEM_MAPPED.finditer(log.read_text(errors="ignore")):
+        arrays.setdefault(m.group(2), set()).add(m.group(1))
+    instances = {}
+    for line in report.read_text(errors="ignore").splitlines():
+        m = _BOM_ROW.match(line)
+        if m and m.group(1) in arrays:
+            instances[m.group(1)] = instances.get(m.group(1), 0) + int(m.group(3))
+
+    ok = True
+    for comp, n in sorted(instances.items()):
+        n_arrays = len(arrays.get(comp, ()))
+        status = "ok" if n <= n_arrays else "REPLICATED"
+        print(f"    {comp}: {n} instance(s) for {n_arrays} mapped array(s) -- {status}")
+        ok &= n <= n_arrays
+    if not instances:
+        print("    no memory components instantiated.")
+    return ok
+
+
 def _verify_csynth_log(prj):
     """Grep csynth log(s) for issues cosim doesn't surface, esp. II violations.
     Returns True iff no II violation found."""
@@ -893,8 +1078,9 @@ def _report_qor(prj):
 
 def _report_cosim_latency(prj):
     """Report per-frame latency/interval measured from the real RTL cosim (never
-    synthesis estimates). Catapult -> Questa waveform via wlf2vcd; Vitis -> cosim's
-    own transaction report."""
+    synthesis estimates), as first input beat -> last output beat of a frame, from the
+    top-level handshakes in the waveform. Catapult -> Questa wlf via wlf2vcd; Vitis ->
+    the <project>.vcd the cosim dumps (hls4ml Vitis build script)."""
     print("=== [cosim latency] measured from RTL simulation ===")
     res = None
     xml = sorted(prj.glob("**/sim/verilog/*.performance.result.transaction.xml"))
@@ -908,9 +1094,14 @@ def _report_cosim_latency(prj):
     return res
 
 
-def _print_latency(clk_ns, lat, itv, source):
+BATCH_FRAMES = None   # frames in the back-to-back batch figure; None = every frame of the run (64)
+
+
+def _print_latency(clk_ns, lat, itv, source, batch=None):
     """lat/itv: per-frame cycle lists. Reports first-frame latency (nothing queued
-    ahead) and steady-state interval (first quarter of frames dropped as warm-up)."""
+    ahead), steady-state interval (first quarter of frames dropped as warm-up) and,
+    when `batch` = (n, total_cycles) is given, the back-to-back batch figure: first
+    input beat of frame 0 -> last output beat of frame n-1, and its per-inference average."""
     k = len(itv) // 4 if len(itv) >= 4 else 0
     ss_itv = itv[k:]
     print(f"    source                  : {source}")
@@ -920,8 +1111,22 @@ def _print_latency(clk_ns, lat, itv, source):
     if ss_itv:
         print(f"    frame interval          : median {median(ss_itv):.0f} cycles/inference "
               f"(min {min(ss_itv):.0f}, max {max(ss_itv):.0f}; steady state)")
-    return {"clock_ns": clk_ns, "frames": len(lat), "latency_cycles": lat[0],
-            "interval_cycles_median": median(ss_itv) if ss_itv else None}
+    if len(lat) > 1:
+        ss_lat = lat[k:] if k else lat[1:]
+        print(f"    queued-frame latency    : median {median(ss_lat):.0f} cycles "
+              f"(min {min(ss_lat):.0f}, max {max(ss_lat):.0f}; frames behind others, input "
+              "accepted early by the transactor)")
+    res = {"clock_ns": clk_ns, "frames": len(lat), "latency_cycles": lat[0],
+           "interval_cycles_median": median(ss_itv) if ss_itv else None}
+    if batch:
+        n, total = batch
+        print(f"    {n}-frame batch          : {total:.0f} cycles total, {total / n:.1f} cycles/inference "
+              f"({total * clk_ns / n:.1f} ns; first input beat of frame 0 -> last output beat of "
+              f"frame {n - 1}, frames back to back)")
+        res["batch_frames"] = n
+        res["batch_cycles_total"] = total
+        res["batch_cycles_per_inference"] = total / n
+    return res
 
 
 def _vitis_cosim_latency(prj, xml):
@@ -930,8 +1135,6 @@ def _vitis_cosim_latency(prj, xml):
     if not rows:
         print(f"    skipped: no transactions in {xml.relative_to(prj)}.")
         return None
-    lat = [float(a) for a, _ in rows]
-    itv = [float(b) for _, b in rows if b != "x"]
     clk_ns = None
     yml = prj / "hls4ml_config.yml"
     if yml.exists():
@@ -941,9 +1144,39 @@ def _vitis_cosim_latency(prj, xml):
     if clk_ns is None:
         print("    warning: ClockPeriod not found in hls4ml_config.yml; reporting cycles only")
         clk_ns = float("nan")
+    # Vitis' transaction latency starts counting before the first input beat is accepted,
+    # so measure first input beat -> last output beat from the waveform like Catapult.
+    beats = _vitis_handshake_beats(xml.parent)
+    if beats and len(beats) >= 2:
+        ts = sorted({t for b in beats.values() for t in b})
+        clk_ps = min(b - a for a, b in zip(ts, ts[1:]))
+        res = _frame_latency_from_beats(
+            beats, len(rows), clk_ps, "Vitis cosim waveform "
+            f"({xml.parent.relative_to(prj)}/{xml.name.split('.')[0]}.vcd; latency = first input to last "
+            "output beat of a frame, interval = output cadence)")
+        if res:
+            return res
+    print("    note: no top-level AXI-stream handshakes in the cosim VCD; falling back to Vitis' "
+          "transaction report, whose latency starts before the first input beat.")
+    lat = [float(a) for a, _ in rows]
+    itv = [float(b) for _, b in rows if b != "x"]
     return _print_latency(clk_ns, lat, itv, "Vitis cosim transaction report "
-                          f"({xml.relative_to(prj)}; latency = first input to last output "
-                          "beat of a transaction)")
+                          f"({xml.relative_to(prj)}; Vitis' transaction latency, NOT first "
+                          "input to last output beat)")
+
+
+def _vitis_handshake_beats(sim_dir):
+    """Top-level `<name>_TVALID/_TREADY` beat times from the <project>.vcd the hls4ml
+    Vitis build script dumps during the cosim (the cosim's own wdb has no reader)."""
+    snap = sorted((sim_dir / "xsim.dir").glob("*/xsimk")) if (sim_dir / "xsim.dir").exists() else []
+    if not snap:
+        return None
+    name = snap[0].parent.name
+    vcd = sim_dir / f"{name}.vcd"
+    if not (vcd.exists() and vcd.stat().st_size > 0):
+        print(f"    skipped: cosim wrote no {vcd.name} (hls4ml Vitis build script without the VCD dump?)")
+        return None
+    return _vcd_handshake_beats(vcd, "AESL_inst_" + name, "ap_clk", r"(.+)_(TVALID|TREADY)$")
 
 
 def _catapult_cosim_latency(prj, simlog):
@@ -964,32 +1197,10 @@ def _catapult_cosim_latency(prj, simlog):
         print("    skipped: could not read the top-level handshakes from vsim.wlf "
               "(needs Questa's wlf2vcd: PATH, ATLAS_WLF2VCD, or /opt/siemens/questasim*).")
         return None
-    if len(beats) < 2:
-        print(f"    skipped: expected an input and an output handshake, found {list(beats)}.")
-        return None
-    # input = stream starting first, output = stream finishing last
-    names = sorted(beats, key=lambda k: beats[k][0])
-    tin, tout = beats[names[0]], beats[max(beats, key=lambda k: beats[k][-1])]
-    if not n_frames or len(tout) % n_frames:
-        print(f"    skipped: {len(tout)} output beats do not split into {n_frames} frames.")
-        return None
-    bo = len(tout) // n_frames
-    last_out = [tout[f * bo + bo - 1] for f in range(n_frames)]
-    # align from the tail: SCVerify's input transactor may over-accept a few beats
-    # in its initial burst, so only the tail reliably indexes frames
-    bi = max(1, len(tin) // n_frames)
-    first_in = [tin[len(tin) - (n_frames - f) * bi] for f in range(n_frames)]
-    if len(tin) != n_frames * bi:
-        print(f"    note: {len(tin)} accepted input beats for {n_frames} frames "
-              f"({n_frames * bi} expected); frames aligned from the tail.")
-    lat = [(o - i) / clk_ps for i, o in zip(first_in, last_out)]
-    lat[0] = (last_out[0] - tin[0]) / clk_ps   # frame 0 from the very first input beat
-    itv = [(b - a) / clk_ps for a, b in zip(last_out, last_out[1:])]
-    res = _print_latency(clk_ps / 1000.0, lat, itv, "Catapult SCVerify waveform "
-                         f"({simlog.parent.relative_to(prj)}/vsim.wlf; latency = first input "
-                         "to last output beat of a frame, interval = output cadence)")
-    res["beats_per_frame"] = (bi, bo)
-    return res
+    return _frame_latency_from_beats(
+        beats, n_frames, clk_ps, "Catapult SCVerify waveform "
+        f"({simlog.parent.relative_to(prj)}/vsim.wlf; latency = first input "
+        "to last output beat of a frame, interval = output cadence)")
 
 
 def _catapult_handshake_beats(msim_dir):
@@ -1001,11 +1212,19 @@ def _catapult_handshake_beats(msim_dir):
         wlf2vcd = next((str(p) for p in sorted(Path("/opt/siemens").glob("questasim*/**/wlf2vcd"))), None)
     if not wlf.exists() or not wlf2vcd:
         return None
-    vcd = msim_dir / "cosim_beats.vcd"
+    vcd = msim_dir / "myproject.vcd"
     r = subprocess.run([wlf2vcd, str(wlf), "-o", str(vcd)], capture_output=True, text=True)
     if r.returncode != 0 or not vcd.exists():
         return None
 
+    return _vcd_handshake_beats(vcd, "dut_inst", "clk", r"(.+)_rsc_(vld|rdy)$")
+
+
+def _vcd_handshake_beats(vcd, dut_scope, clk_name, pattern):
+    """{stream: [t, ...]} from a VCD: a beat is a rising edge of `clk_name` with the
+    stream's valid and ready both high. `pattern` matches the 1-bit signals directly
+    under `dut_scope`; group 1 = stream name, group 2 = which side (vld/rdy or
+    TVALID/TREADY)."""
     clk = None
     streams = {}          # name -> {"vld": sym, "rdy": sym}
     scope = []
@@ -1019,14 +1238,15 @@ def _catapult_handshake_beats(msim_dir):
             elif s.startswith("$var"):
                 parts = s.split()
                 symbol, name = parts[3], parts[4]
-                if not scope or scope[-1] != "dut_inst":
+                if not scope or scope[-1] != dut_scope:
                     continue
-                if name == "clk":
+                if name == clk_name:
                     clk = symbol
                 else:
-                    m = re.match(r"(.+)_rsc_(vld|rdy)$", name)
+                    m = re.match(pattern, name)
                     if m:
-                        streams.setdefault(m.group(1), {})[m.group(2)] = symbol
+                        side = "vld" if m.group(2).lower() in ("vld", "tvalid") else "rdy"
+                        streams.setdefault(m.group(1), {})[side] = symbol
             elif s.startswith("$enddefinitions"):
                 break
     streams = {k: v for k, v in streams.items() if "vld" in v and "rdy" in v}
@@ -1058,6 +1278,97 @@ def _catapult_handshake_beats(msim_dir):
     return {k: b for k, b in beats.items() if b}
 
 
+def _frame_latency_from_beats(beats, n_frames, clk_ps, source):
+    """First-input-beat -> last-output-beat latency and output-cadence interval from
+    top-level handshake beats. Input = the stream that starts first, output = the one
+    that starts last."""
+    if not beats or len(beats) < 2:
+        print(f"    skipped: expected an input and an output handshake, found {list(beats or [])}.")
+        return None
+    names = sorted(beats, key=lambda k: beats[k][0])
+    tin, tout = beats[names[0]], beats[names[-1]]
+    if not n_frames or len(tout) % n_frames:
+        print(f"    skipped: {len(tout)} output beats do not split into {n_frames} frames.")
+        return None
+    bo = len(tout) // n_frames
+    last_out = [tout[f * bo + bo - 1] for f in range(n_frames)]
+    bi = max(1, len(tin) // n_frames)
+    extra = len(tin) - n_frames * bi
+    # The transactor may hand-shake a few beats beyond the data (Catapult's ccs_in_wait
+    # takes one extra beat at the very end of the run; a transactor could also over-accept
+    # at the start). Frames are numbered from the head unless that puts an output before
+    # its own input, in which case the surplus beats were at the head and we count from the tail.
+    first_in = [tin[f * bi] for f in range(n_frames)]
+    if extra and any(o <= i for i, o in zip(first_in, last_out)):
+        first_in = [tin[len(tin) - (n_frames - f) * bi] for f in range(n_frames)]
+        where = "head"
+    else:
+        where = "tail"
+    if extra:
+        print(f"    note: {len(tin)} accepted input beats for {n_frames} frames "
+              f"({n_frames * bi} expected); the {extra} surplus beat(s) are at the {where} "
+              f"of the run and are ignored.")
+    lat = [(o - i) / clk_ps for i, o in zip(first_in, last_out)]
+    itv = [(b - a) / clk_ps for a, b in zip(last_out, last_out[1:])]
+    nb = n_frames if BATCH_FRAMES is None else min(BATCH_FRAMES, n_frames)
+    batch = (nb, (last_out[nb - 1] - tin[0]) / clk_ps)
+    res = _print_latency(clk_ps / 1000.0, lat, itv, source, batch=batch)
+    res["beats_per_frame"] = (bi, bo)
+    return res
+
+
+def _design_gemm_targets(prj):
+    """Distinct gemm-ip-gen targets used by this design's GEMM layers.
+
+    Reads whatever ``_generate_gemm_packages`` left behind: the single
+    augmented manifest (``gemm_config.atlas.json``, one target for the whole
+    design) or the per-target sub-manifests (``gemm_config.<target>.json``,
+    written when layers use different targets). Returns an empty set if
+    neither exists (no GEMM layers, or synthesis didn't get that far).
+    """
+    import json
+    aug = prj / "gemm_config.atlas.json"
+    if aug.is_file():
+        manifest = json.loads(aug.read_text())
+        return {v.get("target") for v in manifest.values()
+               if isinstance(v, dict) and v.get("target")}
+    subs = sorted(prj.glob("gemm_config.*.json"))
+    targets = set()
+    for sub in subs:
+        stem = sub.stem  # "gemm_config.<target>"
+        if stem.startswith("gemm_config."):
+            targets.add(stem[len("gemm_config."):])
+    return targets
+
+
+# Hard-block gemm-ip-gen targets that each need their own VTR arch (as
+# opposed to "generic", which is soft logic and needs none). A design mixing
+# two of these can't pick a single arch.
+_HARDBLOCK_TARGETS = {"tensor_slice", "cmvu"}
+
+
+def _pick_vtr_arch(prj, run_vtr):
+    """Resolve the VTR arch XML for this design from its GEMM target(s).
+
+    Multiple hard-block targets (e.g. cmvu + tensor_slice) in one design is a
+    hard error -- there's no single arch that has both hard blocks. A
+    hard-block target mixed with "generic" (soft logic) is fine and uses the
+    hard-block's arch; no recognized hard-block target falls back to
+    run_vtr's own default (today's behavior, unchanged).
+    """
+    targets = _design_gemm_targets(prj)
+    hard = sorted(targets & _HARDBLOCK_TARGETS)
+    if len(hard) > 1:
+        raise SystemExit(
+            f"VTR: design '{prj.name}' mixes hard-block GEMM targets {hard}; "
+            f"there is no single VTR arch with more than one hard block. Use "
+            f"a single hard-block target (plus 'generic' layers, if any) per "
+            f"design.")
+    if hard:
+        return run_vtr.ARCH_BY_TARGET[hard[0]]
+    return None  # run_vtr's own default (tensor_slice fabric)
+
+
 def _run_vtr(prj, synth):
     """Push synthesized RTL through VTR place-and-route and report QoR. Skips with a
     note (not a failure) if prerequisites are missing."""
@@ -1069,17 +1380,40 @@ def _run_vtr(prj, synth):
     if not vtr_root:
         print("    skipped: set VTR_ROOT to enable VTR.")
         return None
-    # locate Catapult-exported RTL
-    hits = sorted(prj.glob("**/myproject.v1/concat_rtl.v")) or sorted(prj.glob("**/concat_rtl.v"))
+    # locate Catapult-exported RTL (tensor_slice exports .v; cmvu's wrapper is
+    # SystemVerilog, so Catapult names its export concat_rtl.sv instead)
+    hits = (sorted(prj.glob("**/myproject.v1/concat_rtl.v")) or
+            sorted(prj.glob("**/myproject.v1/concat_rtl.sv")) or
+            sorted(prj.glob("**/concat_rtl.v")) or
+            sorted(prj.glob("**/concat_rtl.sv")))
     rtl = hits[0] if hits else None
     if rtl is None:
-        print(f"    skipped: no concat_rtl.v under {prj} (synthesis produced no RTL).")
+        print(f"    skipped: no concat_rtl.v/.sv under {prj} (synthesis produced no RTL).")
         return None
 
     sys.path.insert(0, str(WORKSPACE / "vtr"))
     import run_vtr
 
-    res = run_vtr.run_flow(rtl, prj / "vtr", vtr_root)
+    arch = _pick_vtr_arch(prj, run_vtr)
+
+    # cmvu's blackbox binding target is the generated wrapper (*_core.sv):
+    # Catapult's RTL export (concat_rtl.sv) already embeds the wrapper's own
+    # module body inline (confirmed empirically -- passing the *_core.sv
+    # files again as -include sources duplicate-defines them and yosys
+    # rejects it). It does NOT embed cmvu_mode1 (only instantiated, never
+    # traversed into) or cmvu_regbank (plain soft logic the wrapper also
+    # instantiates directly, confirmed by the same empirical run -- omitting
+    # it is an "undefined module" error, not the intended "no cmvu_mode1
+    # hard block" one), so those two need to travel in as extra -include
+    # sources; cmvu_mode1 as its blackbox stub, cmvu_regbank as its real
+    # (small, ordinary) vendored body.
+    inc_files = []
+    gemm_pkg = prj / "gemm_pkg"
+    if gemm_pkg.is_dir():
+        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_mode1_vtr_blackbox.sv")))
+        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_regbank.sv")))
+
+    res = run_vtr.run_flow(rtl, prj / "vtr", vtr_root, arch=arch, inc_files=inc_files)
     print(run_vtr.format_results(prj.name, res))
     return res
 
@@ -1108,20 +1442,39 @@ def _load_keras3_model(config, base_dir):
     return keras.models.load_model(str((base_dir / ref).resolve()))
 
 
-def main():
+def _load_qonnx_model(config, base_dir):
+    """Load a QONNX model referenced relative to its hls4ml config.
+
+    Cleanup is intentionally model-owned preprocessing; the runner consumes the
+    referenced artifact without rewriting it.
+    """
+    ref = config.get("OnnxModel")
+    if not ref:
+        raise ValueError("QONNX path (--qonnx) needs an OnnxModel reference in the config")
+    conflicting = [key for key in ("KerasModel", "KerasJson", "KerasH5") if config.get(key)]
+    if conflicting:
+        raise ValueError(
+            "QONNX path (--qonnx) cannot be combined with " + ", ".join(conflicting))
+    from qonnx.core.modelwrapper import ModelWrapper
+    return ModelWrapper(str((base_dir / ref).resolve()))
+
+
+def main(argv=None):
     p = argparse.ArgumentParser(
         description="Run a model end-to-end through the ATLAS GEMM-IP flow from a "
                     "standard hls4ml config.")
     p.add_argument("--config", required=True,
                    help="standard hls4ml config (YAML/JSON): references the model "
-                        "(KerasModel/KerasJson[+KerasH5]/KerasH5) and carries "
+                        "(KerasModel/KerasJson[+KerasH5]/KerasH5/OnnxModel) and carries "
                         "HLSConfig, Backend, IOType, OutputDir")
     g = p.add_mutually_exclusive_group()
-    g.add_argument("-k3", "--keras3", dest="keras_api", action="store_const", const="k3",
+    g.add_argument("-k3", "--keras3", dest="model_api", action="store_const", const="k3",
                    help="ingest the live Keras-3 / HGQ2 model from KerasModel (.keras) via "
                         "convert_from_keras_model (default; required for HGQ bit-exactness)")
-    g.add_argument("-k2", "--keras2", dest="keras_api", action="store_const", const="k2",
+    g.add_argument("-k2", "--keras2", dest="model_api", action="store_const", const="k2",
                    help="ingest KerasJson + KerasH5 via hls4ml's Keras-v2 reader (legacy models)")
+    g.add_argument("--qonnx", dest="model_api", action="store_const", const="qonnx",
+                   help="ingest a QONNX model from OnnxModel via convert_from_onnx_model")
     p.add_argument("--no-csim", dest="csim", action="store_false", help="skip C simulation")
     p.add_argument("--no-synth", dest="synth", action="store_false", help="skip synthesis")
     p.add_argument("--skip-cosim", "--no-cosim", dest="cosim", action="store_false",
@@ -1144,8 +1497,8 @@ def main():
     p.add_argument("--codegen-only", "--write-only", dest="codegen_only", action="store_true",
                    help="stop after hls4ml codegen (convert + write); no gemm-ip-gen, "
                         "no csim / synthesis / cosim, so no EDA tool is needed")
-    p.set_defaults(csim=True, synth=True, cosim=True, vtr=True, impl=False, keras_api="k3")
-    args = p.parse_args()
+    p.set_defaults(csim=True, synth=True, cosim=True, vtr=True, impl=False, model_api="k3")
+    args = p.parse_args(argv)
 
     import hls4ml
 
@@ -1154,12 +1507,18 @@ def main():
     config = hls4ml.converters.parse_yaml_config(str(config_path))
     base_dir = config_path.parent
 
-    if args.keras_api == "k3":
+    if args.model_api == "k3":
         model = _load_keras3_model(config, base_dir)
         keras_json = keras_h5 = None
-    else:
+        frontend = "keras"
+    elif args.model_api == "k2":
         model = None
         keras_json, keras_h5 = _resolve_keras_files(config, base_dir)
+        frontend = "keras"
+    else:
+        model = _load_qonnx_model(config, base_dir)
+        keras_json = keras_h5 = None
+        frontend = "qonnx"
     hls_config = config.get("HLSConfig")
     atlas_config = config.get("ATLASConfig")  # ATLAS-only; never handed to hls4ml
     io_type = config.get("IOType", "io_stream")
@@ -1187,7 +1546,8 @@ def main():
                    atlas_config=atlas_config,
                    dump_graph=args.dump_graph or args.graph_only,
                    stop_after_convert=args.graph_only,
-                   stop_after_write=args.codegen_only)
+                   stop_after_write=args.codegen_only,
+                   frontend=frontend)
 
 
 if __name__ == "__main__":

@@ -4,15 +4,15 @@
 Takes the RTL Catapult exports for a design (`concat_rtl.v`), pushes it through the
 academic VTR place-and-route flow against the tensor-slice fabric, and reports block
 usage + post-route Fmax. Folds together what used to be `run_vtr.sh` (the flow
-invocation) and `extract_vtr_results.py` (the vpr_stdout.log parser).
+invocation) and `extract_vtr_results.py` (the old vpr_stdout.log parser).
 
 Pipeline (see run_flow):
   1. preprocess  — iverilog -E -DSYNTHESIS drops Catapult's behavioral sim model,
-     leaving the synthesizable branch (which instantiates tensor_slice_int8, mapped
+     leaving the synthesizable branch (which instantiates tensor_slice_int8_atlas, mapped
      to the arch hardblock; soft logic otherwise).
   2. run_vtr     — run_vtr_flow.py <design.v> <arch> --route_chan_width 300
      --sdc_file clock.sdc, with the other .v in the dir as -include files.
-  3. extract     — parse temp/vpr_stdout.log for CLB / DSP / BRAM / TS and Fmax.
+  3. extract     — read VPR's temp/block_usage.json and temp/timing_summary.json.
 
 The arch XML and clock.sdc live next to this script. VTR itself (vtr_flow/, .venv/)
 is external; pass its root via --vtr-root or VTR_ROOT.
@@ -23,6 +23,7 @@ CLI:
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -32,16 +33,42 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.tensor_slice.20pct.xml"
 CLOCK_SDC = SCRIPT_DIR / "clock.sdc"
 
-# VPR "Pb types usage" leaf names -> the columns we report.
-# VPR "Placement resource usage" leaf names -> the columns we report. Lines look like
-#   clb              implemented as clb             : 81
+# Per-target arch XML. Each hard-block target has its own fabric: the cmvu arch
+# carries a `cmvu` tile column whose `cmvu_mode1` pb_type matches the blackbox
+# stub gemm-ip-gen ships in the design's gemm_pkg.
+CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu.xml"
+ARCH_BY_TARGET = {
+    "tensor_slice": DEFAULT_ARCH,
+    "cmvu": CMVU_ARCH,
+}
+
+# cmvu vendored sources that must never reach VTR as plain -include Verilog:
+# cmvu_mode1 is the actual hard block (VTR/parmys must only ever see its
+# blackbox stub, geometry.CMVU_MODE1_VTR_MODEL, never this real behavioral
+# body) and cmvu_w_mem lives only inside cmvu_mode1 (never referenced once
+# cmvu_mode1 is blackboxed, so it would just be dead -include Verilog).
+# cmvu_regbank is NOT excluded: it's plain soft logic (a register/mux, no
+# arch mapping needed) instantiated directly by the wrapper, so parmys needs
+# its real definition, confirmed empirically -- excluding it produced
+# "Module `cmvu_regbank' ... is not part of the design", not the intended
+# "no cmvu_mode1 hard block" failure.
+CMVU_VENDORED_EXCLUDE = ("cmvu_mode1.sv", "cmvu_w_mem.sv")
+
+# VPR --write_block_usage files. VPR runs in run_dir/temp, so the relative names land
+# there, and -delete_intermediate_files leaves .json alone.
+BLOCK_USAGE_JSON = "block_usage.json"
+TIMING_SUMMARY_JSON = "timing_summary.json"
+
+# Logical block type names in block_usage.json's "blocks" map -> the columns we report.
 RES_TOKENS = {
     "io": "IO",
     "clb": "CLB",
     "tensor_slice_top": "TS",
     "memory": "MEM",
+    "cmvu": "CMVU",  # the cmvu arch's tile name (its pb_type root)
+    "dsp_top": "DSP",
 }
-RES_COLS = ["IO", "CLB", "TS", "MEM"]
+RES_COLS = ["IO", "CLB", "TS", "MEM", "CMVU", "DSP"]
 
 
 def preprocess(concat_rtl, out_v):
@@ -49,19 +76,75 @@ def preprocess(concat_rtl, out_v):
     out_v = Path(out_v)
     out_v.parent.mkdir(parents=True, exist_ok=True)
     r = subprocess.run(
-        ["iverilog", "-E", "-DSYNTHESIS", "-o", str(out_v), str(concat_rtl)],
+        ["iverilog", "-g2012", "-E", "-DSYNTHESIS", "-o", str(out_v), str(concat_rtl)],
         capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"iverilog preprocess failed:\n{r.stdout}\n{r.stderr}")
+    _strip_hard_block_params(out_v)
     return out_v
+
+
+# Hard blocks VTR maps to an arch pb_type. An arch model has no parameters, so
+# parmys rejects an instantiation that overrides one ("does not have a
+# parameter named ..."). The cmvu wrapper sets CASCADE_EN=0 on the cascade
+# head only to ignore its dangling cascade_in, which changes nothing VTR cares
+# about (the arch block is identical either way), so the override is commented
+# out before the netlist reaches VTR.
+HARD_BLOCK_MODULES = ("cmvu_mode1", "tensor_slice_int8_atlas")
+
+
+# The cmvu wrapper feeds its hard blocks a gated clock (an integrated clock gate:
+# `en` sampled on the falling edge, then `clk & en`) because cmvu_mode1 has no
+# clock-enable pin. VPR supports neither a falling-edge register nor a clock that
+# leaves a LUT, and for place-and-route the gate changes nothing about the hard
+# block's area or timing paths, so the netlist handed to VTR drives the blocks
+# from the plain clock and the enable register becomes dead logic.
+# TODO(Ruthwik): give cmvu_mode1 a clock-enable (en) pin and have the wrapper use
+# it instead of gating the clock; then this rewrite (and the ICG) can go away.
+_CMVU_ICG_GATE = re.compile(r"^(\s*)wire\s+gclk\s*=\s*clk\s*&\s*\(\s*en_n\s*\|\s*rst\s*\)\s*;", re.M)
+_CMVU_ICG_SAMPLE = re.compile(r"always\s*@\s*\(\s*negedge\s+clk\s*\)(\s*begin\s*\n\s*if\s*\(\s*rst\s*\)\s*en_n\s*<=)")
+
+
+def _strip_hard_block_params(design_v):
+    path = Path(design_v)
+    text = path.read_text()
+    pat = re.compile(r"\b(" + "|".join(HARD_BLOCK_MODULES) + r")\s*(#\s*\((?:[^()]|\([^()]*\))*\))")
+    text, n = pat.subn(lambda m: f"{m.group(1)} /* {m.group(2)} */", text)
+    if n:
+        print(f"    [vtr] commented out {n} hard-block parameter override(s) for VTR")
+    text, g = _CMVU_ICG_GATE.subn(r"\1wire gclk = clk;  // VTR: clock gate removed (no clock-enable pin on the hard block)", text)
+    text, e = _CMVU_ICG_SAMPLE.subn(r"always @(posedge clk)\1", text)
+    if g or e:
+        print(f"    [vtr] removed the cmvu clock gate for VTR ({g} gate, {e} falling-edge sample)")
+    if n or g or e:
+        path.write_text(text)
+
+
+ROUTE_CHAN_WIDTH = 300
+
+
+def router_lookahead_file(arch):
+    """The precomputed router lookahead for *arch* at ROUTE_CHAN_WIDTH, or None if absent."""
+    arch = Path(arch).resolve()
+    f = arch.parent / f"{arch.stem}.lookahead_cw{ROUTE_CHAN_WIDTH}.capnp"
+    return f if f.is_file() else None
 
 
 def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
             arch=None, extra_args=()):
     """Run the VTR flow on design_v, mirroring the old run_vtr.sh.
 
-    Includes every other .v in design_v's directory (except <top>.v and
-    tensor_slice_int8.v) plus any explicit inc_files.
+    Includes every other .v/.sv in design_v's directory (except <top>.v,
+    tensor_slice_int8_atlas.v, and the cmvu vendored block bodies in
+    ``CMVU_VENDORED_EXCLUDE`` -- those are real behavioral RTL, never
+    blackboxed, and must not reach VTR/parmys as plain Verilog) plus any
+    explicit inc_files. For cmvu, the generated wrapper `*_core.sv` files
+    are NOT meant to be passed here: Catapult's RTL export already embeds
+    their module bodies inline in design_v (confirmed empirically --
+    including them again is a duplicate-module-definition error), so only
+    the cmvu_mode1 blackbox model (``geometry.CMVU_MODE1_VTR_MODEL``) and
+    the real ``cmvu_regbank.sv`` (plain soft logic, not a hard block) need
+    to travel in via inc_files.
     """
     design_v = Path(design_v)
     run_dir = Path(run_dir)
@@ -72,20 +155,35 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
     vtr_flow = os.environ.get("VTR_FLOW_OVERRIDE") or str(
         vtr_root / "vtr_flow" / "scripts" / "run_vtr_flow.py")
 
+    exclude_names = {f"{top}.v", "tensor_slice_int8_atlas.v", *CMVU_VENDORED_EXCLUDE}
     includes = []
-    for v in sorted(design_v.parent.glob("*.v")):
-        if v.name in (f"{top}.v", "tensor_slice_int8.v"):
-            continue
-        includes.append(str(v))
+    for pattern in ("*.v", "*.sv"):
+        for v in sorted(design_v.parent.glob(pattern)):
+            if v.name in exclude_names:
+                continue
+            includes.append(str(v))
     includes.extend(str(f) for f in inc_files if f)
 
     temp = run_dir / "temp"
     if temp.exists():
         subprocess.run(["rm", "-rf", str(temp)], check=True)
 
+    # VPR worker threads per run; VTR_NUM_WORKERS lets a driver running several flows in
+    # parallel (tools/dse.py --jobs) keep the total thread count within the machine.
+    num_workers = os.environ.get("VTR_NUM_WORKERS", "8")
     cmd = [str(vtr_python), vtr_flow, str(design_v), str(arch),
-           "--route_chan_width", "300", "--sdc_file", str(CLOCK_SDC),
-           "-delete_intermediate_files", *extra_args]
+           "--route_chan_width", str(ROUTE_CHAN_WIDTH), "--num_workers", num_workers,
+           "--sdc_file", str(CLOCK_SDC),
+           "-delete_intermediate_files",
+           "--write_block_usage", BLOCK_USAGE_JSON, "--write_timing_summary", TIMING_SUMMARY_JSON,
+           *extra_args]
+    # A precomputed router lookahead next to the arch (<arch stem>.lookahead_cw<W>.capnp) saves
+    # VPR about two minutes of lookahead computation per run on the atlas layouts. It is only
+    # valid for that exact arch file and channel width: regenerate it (VPR
+    # --write_router_lookahead) whenever the arch changes.
+    lookahead = router_lookahead_file(arch)
+    if lookahead and "--read_router_lookahead" not in extra_args:
+        cmd += ["--read_router_lookahead", str(lookahead)]
     if includes:
         cmd += ["-include", *includes]
 
@@ -98,48 +196,62 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
     return run_dir
 
 
-def extract_results(run_dir):
-    """Parse temp/vpr_stdout.log -> {'IO','CLB','TS','MEM','Fmax'} (Fmax in MHz).
-
-    Resource counts come from VPR's post-placement "Placement resource usage" block,
-    whose lines read '<name> implemented as <name> : <count>'.
-    """
-    log = Path(run_dir) / "temp" / "vpr_stdout.log"
-    if not log.exists():
+def _read_json(path):
+    """Load a VPR JSON report, or None if it is missing or malformed (VPR prints a
+    non-finite fmax as bare `inf`/`nan`, which is not valid JSON)."""
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
         return None
-    text = log.read_text(errors="ignore")
+
+
+def extract_results(run_dir):
+    """Read VPR's JSON reports -> {'IO','CLB','TS','MEM','CMVU','DSP','Fmax'} (Fmax in MHz).
+
+    Block counts come from --write_block_usage (post-pack clustered netlist), Fmax from
+    --write_timing_summary (final post-route analysis). Returns None if VPR never got
+    as far as packing.
+    """
+    temp = Path(run_dir) / "temp"
+    usage_json = _read_json(temp / BLOCK_USAGE_JSON)
+    if usage_json is None:
+        return None
     usage = {c: 0 for c in RES_COLS}
-    for name, count in re.findall(
-            r"(\w+)\s+implemented as\s+\w+\s*:\s*(\d+)", text):
+    for name, count in usage_json.get("blocks", {}).items():
         col = RES_TOKENS.get(name)
         if col:
-            usage[col] = max(usage[col], int(count))
-    fmax = None
-    for m in re.finditer(
-        r"Final critical path delay \(least slack\):\s*[\d.]+\s*ns,\s*Fmax:\s*([\d.]+)\s*MHz",
-        text):
-        fmax = float(m.group(1))
-    usage["Fmax"] = fmax
+            usage[col] = int(count)
+    timing = _read_json(temp / TIMING_SUMMARY_JSON) or {}
+    fmax = timing.get("fmax")
+    usage["Fmax"] = float(fmax) if fmax is not None else None
     return usage
 
 
-def run_flow(rtl, run_dir, vtr_root, top="myproject", arch=None, extra_args=()):
-    """preprocess -> run_vtr -> extract. Returns the results dict."""
+def run_flow(rtl, run_dir, vtr_root, top="myproject", arch=None, extra_args=(),
+            inc_files=()):
+    """preprocess -> run_vtr -> extract. Returns the results dict.
+
+    ``inc_files`` are extra -include sources beyond whatever else already
+    sits in ``run_dir`` (for cmvu: the ``cmvu_mode1`` blackbox model and the
+    real ``cmvu_regbank.sv``, gathered by the caller from the design's
+    ``gemm_pkg`` before this runs -- see run_atlas_flow.py's ``_run_vtr``).
+    """
     run_dir = Path(run_dir)
     design_v = preprocess(rtl, run_dir / f"{top}.v")
-    run_vtr(design_v, run_dir, vtr_root, top=top, arch=arch, extra_args=extra_args)
+    run_vtr(design_v, run_dir, vtr_root, top=top, inc_files=inc_files,
+           arch=arch, extra_args=extra_args)
     return extract_results(run_dir)
 
 
 def format_results(name, res):
     header = (f"{'design':28s} {'IO':>5s} {'CLB':>5s} {'TS':>4s} {'MEM':>4s} "
-              f"{'Fmax(MHz)':>10s}")
+              f"{'CMVU':>5s} {'Fmax(MHz)':>10s}")
     if res is None:
-        return f"{header}\n{name:28s} {'-- no vpr_stdout.log --'}"
+        return f"{header}\n{name:28s} {'-- no block_usage.json --'}"
     fm = f"{res['Fmax']:.1f}" if res.get("Fmax") is not None else "?"
     return (f"{header}\n"
             f"{name:28s} {res['IO']:5d} {res['CLB']:5d} {res['TS']:4d} "
-            f"{res['MEM']:4d} {fm:>10s}")
+            f"{res['MEM']:4d} {res.get('CMVU', 0):5d} {fm:>10s}")
 
 
 def main():
@@ -149,7 +261,11 @@ def main():
     p.add_argument("--vtr-root", default=os.environ.get("VTR_ROOT"),
                    help="VTR checkout root (vtr_flow/, .venv/); or set VTR_ROOT")
     p.add_argument("--top", default="myproject")
-    p.add_argument("--arch", help="arch XML override (default: tensor_slice fabric)")
+    p.add_argument("--target", choices=sorted(ARCH_BY_TARGET),
+                   help="GEMM target this design used -- selects the arch "
+                        "via ARCH_BY_TARGET (ignored if --arch is given)")
+    p.add_argument("--arch", help="arch XML override (default: tensor_slice fabric, "
+                                  "or ARCH_BY_TARGET[--target])")
     p.add_argument("--extract-only", action="store_true",
                    help="skip the flow, just parse an existing run-dir")
     p.add_argument("--vtr-arg", action="append", default=[],
@@ -163,8 +279,9 @@ def main():
             p.error("--rtl is required unless --extract-only")
         if not args.vtr_root:
             p.error("--vtr-root or VTR_ROOT is required")
+        arch = args.arch or (ARCH_BY_TARGET.get(args.target) if args.target else None)
         res = run_flow(args.rtl, args.run_dir, args.vtr_root, top=args.top,
-                       arch=args.arch, extra_args=args.vtr_arg)
+                       arch=arch, extra_args=args.vtr_arg)
     print(format_results(Path(args.run_dir).name, res))
 
 
