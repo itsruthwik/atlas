@@ -1,4 +1,5 @@
-# ATLAS — Automated HLS for DL-Optimized FPGAs
+# Hardblocks Without the Hard Work:
+## A Retargetable Compilation Framework for DL-Optimized FPGAs
 
 ATLAS compiles a Keras / HGQ2 model into an FPGA design that uses in-fabric GEMM
 hardblocks — no hand-written RTL, no manual hardblock instantiation.
