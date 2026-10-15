@@ -369,7 +369,13 @@ def _merge_gemm_packages(pkg, subdirs, layer_specs):
     # and both define gemm_stream_const_weights, silently dropping the blackbox path)
     sys.path.insert(0, str(WORKSPACE / "gemm-ip-gen" / "src"))
     from gemm_ip.combine import unified_combined_header
-    (pkg / "gemm_ip_combined.h").write_text(unified_combined_header(layer_specs))
+    subs = {t: (subdirs[t] / "gemm_ip_combined.h").read_text() for t in subdirs
+            if (subdirs[t] / "gemm_ip_combined.h").is_file()}
+    (pkg / "gemm_ip_combined.h").write_text(unified_combined_header(layer_specs, subs))
+    # targets sharing the hls4ml entry points get their headers rewritten (own guard,
+    # entry points renamed <target>__<entry>); write those back
+    for t, text in subs.items():
+        (subdirs[t] / "gemm_ip_combined.h").write_text(text)
     # union `cores` lists (tool/flow uniform)
     merged = None
     compile_definitions = {}
@@ -428,12 +434,141 @@ def _tee_stdout(path):
         f.close()
 
 
-def run_atlas_flow(model, output_dir, *args, **kwargs):
-    """Run the ATLAS flow, teeing output to output_dir/atlas_run.log."""
+def run_atlas_flow(model, output_dir, *args, fifo_auto=False, **kwargs):
+    """Run the ATLAS flow, teeing output to output_dir/atlas_run.log.
+
+    fifo_auto=True sizes every inter-layer FIFO from simulation first (see _run_fifo_auto and
+    scripts/fifo_auto.py); the run then uses the measured depths instead of the config's
+    InputFifoDepth entries."""
+    if fifo_auto:
+        return _run_fifo_auto(model, output_dir, *args, **kwargs)
     prj = Path(output_dir).resolve()
     prj.mkdir(parents=True, exist_ok=True)
     with _tee_stdout(prj / "atlas_run.log"):
         return _run_atlas_flow(model, output_dir, *args, **kwargs)
+
+
+def _with_fifo_depths(hls_config, depths):
+    """Copy of hls_config with every InputFifoDepth replaced by `depths` ({layer: {index: depth}})."""
+    import copy
+    hc = copy.deepcopy(hls_config or {})
+    for lc in hc.get("LayerName", {}).values():
+        if isinstance(lc, dict):
+            lc.pop("InputFifoDepth", None)
+    for layer, d in depths.items():
+        hc.setdefault("LayerName", {}).setdefault(layer, {})["InputFifoDepth"] = {int(i): int(v) for i, v in d.items()}
+    return hc
+
+
+def _run_fifo_auto(model, output_dir, *args, **kwargs):
+    """Size every inter-layer FIFO from simulation, then run the flow with those depths.
+
+    1. Reference in <output_dir>_fifo_ref: the same flow through cosim (no VTR / impl) with every
+       inter-layer FIFO at fifo_auto.DEEP and a pacer at the input, so frames enter at the design's
+       scheduled interval (read from this build's own schedule between synthesis and cosim; the
+       testbench reads it at run time). On Catapult the deep FIFOs are RAM pipes by the depth rule.
+    2. Trace it and size each FIFO from its per-frame peak occupancy (scripts/fifo_auto.py); the
+       reference is deepened x4 if its depth limited any FIFO.
+    3. Run the flow in <output_dir> with those depths. Accepted when it passes its checks, reaches
+       the scheduled interval and its batch average is within fifo_auto.TOLERANCE of the reference;
+       otherwise rerun with the bounded FIFOs x2, x4, then every FIFO at its reference peak + 1.
+    The record goes to results.json ('fifo') and the depths to <output_dir>/fifo_depths.json. A
+    design with no inter-layer FIFO, or a run that stops before cosim, runs once, unchanged."""
+    import inspect
+    sys.path.insert(0, str(WORKSPACE / "scripts"))
+    import fifo_auto as fa
+
+    a = inspect.signature(_run_atlas_flow).bind(model, output_dir, *args, **kwargs)
+    a.apply_defaults()
+    a = dict(a.arguments)
+    if not (a["synth"] and a["cosim"]) or a["stop_after_convert"] or a["stop_after_write"]:
+        print("[fifo-auto] needs synthesis and cosim; running once with the config's depths")
+        return run_atlas_flow(**a)
+    prj = Path(output_dir).resolve()
+    tool = "catapult" if str(a["backend"]).lower() == "catapult" else "vitis"
+    ref = prj.parent / f"{prj.name}_fifo_ref"
+    if ref.exists():
+        shutil.rmtree(ref)
+    run_atlas_flow(**{**a, "output_dir": ref, "stop_after_write": True})
+    edges = fa.internal_edges(ref)
+    if not edges:
+        shutil.rmtree(ref)
+        print("[fifo-auto] no inter-layer FIFO, nothing to size")
+        return run_atlas_flow(**a)
+
+    paced = {}
+
+    def pre_build(p):
+        paced["on"] = fa.insert_pacer(p, tool)
+        if not paced["on"]:
+            print("[fifo-auto] reference not paced (needs exactly one input stream)")
+
+    def between(p):
+        if paced.get("on"):
+            paced["interval"] = fa.schedule_interval(p, tool)
+            paced["pace"] = max(1, paced["interval"] - fa.PACE_OVERHEAD[tool])
+            fa.write_pace(p, paced["pace"])
+            print(f"[fifo-auto] scheduled interval {paced['interval']}: testbench pace {paced['pace']}")
+
+    deep = fa.DEEP
+    while True:
+        print(f"[fifo-auto] reference with {sum(map(len, edges.values()))} FIFOs at depth {deep}")
+        run_atlas_flow(**{**a, "output_dir": ref, "vtr": False, "impl": False,
+                          "hls_config": _with_fifo_depths(a["hls_config"], fa.deep_depths(edges, deep)),
+                          "pre_build": pre_build, "between_synth_cosim": between})
+        ref_cos = json.loads((ref / "results.json").read_text())["cosim"]
+        frames, ref_avg = ref_cos["batch_frames"], ref_cos["batch_cycles_per_inference"]
+        ref_ival = ref_cos["interval_cycles_median"]
+        sized = fa.size(ref, tool, frames, deep=deep)
+        print(fa.report(sized))
+        short = fa.reference_too_shallow(sized, deep)
+        if not short:
+            break
+        if deep * 4 > fa.DEEP_MAX:
+            raise SystemExit(f"[fifo-auto] FAILED: depth {deep} still limits {', '.join(short)}")
+        print(f"[fifo-auto] reference depth {deep} limits {', '.join(short)}; rerunning deeper")
+        deep *= 4
+    if fa.idle(sized):
+        print(f"[fifo-auto] warning: FIFOs moving fewer beats than frames (depth {fa.MIN_DEPTH}): "
+              f"{', '.join(fa.idle(sized))}")
+
+    attempts = [("sized", sized["depths"]), ("bounded x2", fa.retry_depths(ref, sized, 2)),
+                ("bounded x4", fa.retry_depths(ref, sized, 4)), ("reference peaks", fa.retry_depths(ref, sized))]
+    rounds, accepted, hls_model = [], None, None
+    for tag, depths in attempts:
+        try:
+            hls_model = run_atlas_flow(**{**a, "hls_config": _with_fifo_depths(a["hls_config"], depths)})
+        except SystemExit as e:
+            rounds.append(dict(depths=tag, error=str(e)))
+            print(f"[fifo-auto] {tag}: run failed ({e}); next")
+            continue
+        cos = json.loads((prj / "results.json").read_text())["cosim"]
+        avg, ival = cos["batch_cycles_per_inference"], cos["interval_cycles_median"]
+        rounds.append(dict(depths=tag, batch_avg_cyc=avg, interval_cyc=ival))
+        # The sized (unthrottled) run must reach the interval the deep-FIFO reference reached, or the
+        # scheduled one if the reference was held to it by the pacer. The schedule alone is not a
+        # target: csynth reports a range for kernels whose latency it cannot fix (the pace uses its
+        # minimum) and a design may run at the top of it (mha_large Vitis baseline RF 2: 113-125,
+        # reference and sized run both at 124).
+        target = max(paced.get("interval") or 0, ref_ival)
+        if avg <= ref_avg * fa.TOLERANCE and ival <= target:
+            accepted = (tag, depths)
+            break
+        print(f"[fifo-auto] {tag}: batch average {avg} (reference {ref_avg}), interval {ival} "
+              f"(target {target}: scheduled {paced.get('interval')}, reference {ref_ival}): too slow; next")
+    record = dict(deep=deep, ref_batch_avg_cyc=ref_avg, ref_interval_cyc=ref_ival, paced=paced, idle=fa.idle(sized), rounds=rounds,
+                  accepted=accepted and accepted[0], fifos=sized["fifos"], unmapped=sized["unmapped"],
+                  reference=str(ref))
+    if accepted:
+        (prj / "fifo_depths.json").write_text(json.dumps(accepted[1], indent=1) + "\n")
+        record["depths"] = accepted[1]
+    if (prj / "results.json").exists():
+        update_results(prj, fifo=record)
+    if not accepted:
+        raise SystemExit(f"[fifo-auto] FAILED: no depth set matched the reference batch average {ref_avg}")
+    print(f"[fifo-auto] accepted {accepted[0]} depths; batch average {rounds[-1]['batch_avg_cyc']} vs "
+          f"reference {ref_avg}; depths in {prj / 'fifo_depths.json'}")
+    return hls_model
 
 
 def _convert_from_keras_files(keras_json, keras_h5, hls_config, output_dir, backend,
@@ -465,7 +600,8 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
                    csim=True, synth=True, cosim=True, vtr=True, impl=False,
                    keras_json=None, keras_h5=None, part=None, atlas_config=None,
                    stop_after_convert=False, stop_after_write=False, dump_graph=False,
-                   bit_exact=None, clock_period=None, frontend="keras"):
+                   bit_exact=None, clock_period=None, frontend="keras",
+                   pre_build=None, between_synth_cosim=None):
     """Run one design through hls4ml + gemm-ip-gen + the backend build.
 
     ``frontend="keras"`` preserves the original API: provide either a live model or
@@ -604,8 +740,20 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
         shutil.rmtree(stale) if stale.is_dir() else stale.unlink()
     # reset=True: without it Vitis appends to logs across runs, hiding stale ERROR/II
     # lines from [verify]'s grep
+    if pre_build:
+        pre_build(prj)
     try:
-        hls_model.build(reset=True, csim=csim, synth=synth, cosim=cosim)
+        if between_synth_cosim and synth and cosim:
+            # Synthesis, then the caller's hook (it may read the schedule and leave files for the
+            # testbench), then cosim on the same synthesized project.
+            hls_model.build(reset=True, csim=csim, synth=True, cosim=False)
+            between_synth_cosim(prj)
+            if backend == "Catapult":
+                _catapult_cosim_only(prj)   # its build script always opens a new solution
+            else:
+                hls_model.build(reset=False, csim=False, synth=False, cosim=True)
+        else:
+            hls_model.build(reset=True, csim=csim, synth=synth, cosim=cosim)
     except FileNotFoundError as e:
         # Catapult build() always parses a synthesis report, which doesn't exist when
         # synth is skipped; tolerate only that case.
@@ -831,6 +979,20 @@ puts "IMPL_WHS $whs ns"
 puts "IMPL_FMAX [expr {{1000.0 / ({period} - $wns)}}] MHz"
 puts "IMPL_DONE"
 """
+
+
+def _catapult_cosim_only(prj):
+    """SCVerify RTL simulation of an already synthesized Catapult project (reloads the saved
+    project; no new solution, no resynthesis)."""
+    prj = Path(prj)
+    tcl = prj / "cosim_only.tcl"
+    tcl.write_text("# Reload the synthesized project and run only the SCVerify RTL simulation.\n"
+                   "project load myproject_prj.ccs\n"
+                   "flow run /SCVerify/launch_make ./scverify/Verify_rtl_v_msim.mk {} SIMTOOL=msim sim\n")
+    exe = shutil.which("catapult") or str(Path(os.environ.get("MGC_HOME", "")) / "bin" / "catapult")
+    with open(prj / "cosim_only.log", "w") as log:
+        subprocess.run([exe, "-product", "ultra", "-shell", "-f", tcl.name], cwd=prj,
+                       stdout=log, stderr=subprocess.STDOUT)
 
 
 def _verify_cosim_verdict(prj):
@@ -1344,7 +1506,8 @@ def _design_gemm_targets(prj):
 # Hard-block gemm-ip-gen targets that each need their own VTR arch (as
 # opposed to "generic", which is soft logic and needs none). A design mixing
 # two of these can't pick a single arch.
-_HARDBLOCK_TARGETS = {"tensor_slice", "cmvu"}
+# The cmvu variants (4 x 8, 8 x 8, 16 x 8 blocks) are separate fabrics.
+_HARDBLOCK_TARGETS = {"tensor_slice", "cmvu", "cmvu_v2", "cmvu_v3", "sop4"}
 
 
 def _pick_vtr_arch(prj, run_vtr):
@@ -1358,6 +1521,10 @@ def _pick_vtr_arch(prj, run_vtr):
     """
     targets = _design_gemm_targets(prj)
     hard = sorted(targets & _HARDBLOCK_TARGETS)
+    # Fabrics with more than one hard block, keyed by the set of targets they host.
+    mixed = {frozenset({"tensor_slice", "cmvu"}): "ts_cmvu"}
+    if len(hard) > 1 and frozenset(hard) in mixed:
+        return run_vtr.ARCH_BY_TARGET[mixed[frozenset(hard)]]
     if len(hard) > 1:
         raise SystemExit(
             f"VTR: design '{prj.name}' mixes hard-block GEMM targets {hard}; "
@@ -1365,13 +1532,45 @@ def _pick_vtr_arch(prj, run_vtr):
             f"a single hard-block target (plus 'generic' layers, if any) per "
             f"design.")
     if hard:
-        return run_vtr.ARCH_BY_TARGET[hard[0]]
+        arch = run_vtr.ARCH_BY_TARGET.get(hard[0])
+        if arch is None:
+            raise SystemExit(
+                f"VTR: no arch XML for GEMM target '{hard[0]}' in "
+                f"run_vtr.ARCH_BY_TARGET; add that target's fabric first.")
+        return arch
     return None  # run_vtr's own default (tensor_slice fabric)
 
 
-def _run_vtr(prj, synth):
+def _vtr_inputs(prj):
+    """(Catapult RTL export, extra -include sources) for VTR, or (None, []) without RTL.
+
+    The export is concat_rtl.v, or concat_rtl.sv for cmvu (its wrapper is SystemVerilog). cmvu's
+    blackbox binding target is the generated wrapper (*_core.sv), whose module body Catapult's
+    export already embeds (passing the *_core.sv files again duplicate-defines them and yosys
+    rejects it). The export does not embed cmvu_mode1 (only instantiated) or cmvu_regbank (plain
+    soft logic the wrapper instantiates; omitting it is an "undefined module" error), so those two
+    travel in as -include sources: cmvu_mode1 as its blackbox stub, cmvu_regbank as its real body."""
+    prj = Path(prj)
+    hits = (sorted(prj.glob("**/myproject.v1/concat_rtl.v")) or
+            sorted(prj.glob("**/myproject.v1/concat_rtl.sv")) or
+            sorted(prj.glob("**/concat_rtl.v")) or
+            sorted(prj.glob("**/concat_rtl.sv")))
+    inc_files = []
+    gemm_pkg = prj / "gemm_pkg"
+    if gemm_pkg.is_dir():
+        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_mode1_vtr_blackbox.sv")))
+        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_regbank.sv")))
+        # sop4: the int_sop_accum_4 blackbox stub (the wrapper is in the export).
+        inc_files.extend(sorted(gemm_pkg.glob("**/int_sop_accum_4_vtr_blackbox.sv")))
+    return (hits[0] if hits else None), inc_files
+
+
+def _run_vtr(prj, synth, arch=None, run_dir=None):
     """Push synthesized RTL through VTR place-and-route and report QoR. Skips with a
-    note (not a failure) if prerequisites are missing."""
+    note (not a failure) if prerequisites are missing.
+
+    `arch` overrides the arch picked from the design's GEMM target and `run_dir` the
+    default <prj>/vtr, so one Catapult project can be placed on several fabrics."""
     print("=== [VTR] place-and-route (VTR) ===")
     if not synth:
         print("    skipped: no synthesis run (no RTL to place-and-route).")
@@ -1380,13 +1579,7 @@ def _run_vtr(prj, synth):
     if not vtr_root:
         print("    skipped: set VTR_ROOT to enable VTR.")
         return None
-    # locate Catapult-exported RTL (tensor_slice exports .v; cmvu's wrapper is
-    # SystemVerilog, so Catapult names its export concat_rtl.sv instead)
-    hits = (sorted(prj.glob("**/myproject.v1/concat_rtl.v")) or
-            sorted(prj.glob("**/myproject.v1/concat_rtl.sv")) or
-            sorted(prj.glob("**/concat_rtl.v")) or
-            sorted(prj.glob("**/concat_rtl.sv")))
-    rtl = hits[0] if hits else None
+    rtl, inc_files = _vtr_inputs(prj)
     if rtl is None:
         print(f"    skipped: no concat_rtl.v/.sv under {prj} (synthesis produced no RTL).")
         return None
@@ -1394,26 +1587,11 @@ def _run_vtr(prj, synth):
     sys.path.insert(0, str(WORKSPACE / "vtr"))
     import run_vtr
 
-    arch = _pick_vtr_arch(prj, run_vtr)
+    if arch is None:
+        arch = _pick_vtr_arch(prj, run_vtr)
 
-    # cmvu's blackbox binding target is the generated wrapper (*_core.sv):
-    # Catapult's RTL export (concat_rtl.sv) already embeds the wrapper's own
-    # module body inline (confirmed empirically -- passing the *_core.sv
-    # files again as -include sources duplicate-defines them and yosys
-    # rejects it). It does NOT embed cmvu_mode1 (only instantiated, never
-    # traversed into) or cmvu_regbank (plain soft logic the wrapper also
-    # instantiates directly, confirmed by the same empirical run -- omitting
-    # it is an "undefined module" error, not the intended "no cmvu_mode1
-    # hard block" one), so those two need to travel in as extra -include
-    # sources; cmvu_mode1 as its blackbox stub, cmvu_regbank as its real
-    # (small, ordinary) vendored body.
-    inc_files = []
-    gemm_pkg = prj / "gemm_pkg"
-    if gemm_pkg.is_dir():
-        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_mode1_vtr_blackbox.sv")))
-        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_regbank.sv")))
-
-    res = run_vtr.run_flow(rtl, prj / "vtr", vtr_root, arch=arch, inc_files=inc_files)
+    res = run_vtr.run_flow(rtl, Path(run_dir) if run_dir else prj / "vtr", vtr_root, arch=arch,
+                           inc_files=inc_files)
     print(run_vtr.format_results(prj.name, res))
     return res
 
@@ -1497,6 +1675,10 @@ def main(argv=None):
     p.add_argument("--codegen-only", "--write-only", dest="codegen_only", action="store_true",
                    help="stop after hls4ml codegen (convert + write); no gemm-ip-gen, "
                         "no csim / synthesis / cosim, so no EDA tool is needed")
+    p.add_argument("--fifo-auto", dest="fifo_auto", action="store_true",
+                   help="size every inter-layer FIFO from simulation first (paced deep-FIFO reference "
+                        "cosim, per-frame occupancy; scripts/fifo_auto.py), replacing the config's "
+                        "InputFifoDepth entries")
     p.set_defaults(csim=True, synth=True, cosim=True, vtr=True, impl=False, model_api="k3")
     args = p.parse_args(argv)
 
@@ -1547,7 +1729,7 @@ def main(argv=None):
                    dump_graph=args.dump_graph or args.graph_only,
                    stop_after_convert=args.graph_only,
                    stop_after_write=args.codegen_only,
-                   frontend=frontend)
+                   frontend=frontend, fifo_auto=args.fifo_auto)
 
 
 if __name__ == "__main__":

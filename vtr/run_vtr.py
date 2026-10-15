@@ -37,9 +37,23 @@ CLOCK_SDC = SCRIPT_DIR / "clock.sdc"
 # carries a `cmvu` tile column whose `cmvu_mode1` pb_type matches the blackbox
 # stub gemm-ip-gen ships in the design's gemm_pkg.
 CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu.xml"
+# The 8 x 8 (cmvu_v2) and 16 x 8 (cmvu_v3) blocks: taller cmvu tiles in fewer columns, sized so
+# the fabric's total cmvu area matches the 4 x 8 arch. Same tile name and model name, so the
+# blackbox stub, resource token and cascade direct work unchanged.
+CMVU_V2_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v2.xml"
+CMVU_V3_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v3.xml"
+SOP4_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.xml"
+TS_CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.ts_cmvu.xml"
 ARCH_BY_TARGET = {
     "tensor_slice": DEFAULT_ARCH,
     "cmvu": CMVU_ARCH,
+    "cmvu_v2": CMVU_V2_ARCH,
+    "cmvu_v3": CMVU_V3_ARCH,
+    # sop4 maps int_sop_accum_4 onto the complex DSP's 9x9 sum-of-4 accum mode
+    # (dsp_top, cascaded by dsp_out_chain) of the base fabric.
+    "sop4": SOP4_ARCH,
+    # Mixed fabric for designs with tensor_slice and cmvu layers (210 TS + 840 CMVU 4x8).
+    "ts_cmvu": TS_CMVU_ARCH,
 }
 
 # cmvu vendored sources that must never reach VTR as plain -include Verilog:
@@ -53,6 +67,10 @@ ARCH_BY_TARGET = {
 # "Module `cmvu_regbank' ... is not part of the design", not the intended
 # "no cmvu_mode1 hard block" failure.
 CMVU_VENDORED_EXCLUDE = ("cmvu_mode1.sv", "cmvu_w_mem.sv")
+
+# sop4's vendored hard block body: VTR must only see its blackbox stub
+# (int_sop_accum_4_vtr_blackbox.sv), never the behavioral model.
+SOP4_VENDORED_EXCLUDE = ("int_sop_accum_4.sv",)
 
 # VPR --write_block_usage files. VPR runs in run_dir/temp, so the relative names land
 # there, and -delete_intermediate_files leaves .json alone.
@@ -90,7 +108,7 @@ def preprocess(concat_rtl, out_v):
 # head only to ignore its dangling cascade_in, which changes nothing VTR cares
 # about (the arch block is identical either way), so the override is commented
 # out before the netlist reaches VTR.
-HARD_BLOCK_MODULES = ("cmvu_mode1", "tensor_slice_int8_atlas")
+HARD_BLOCK_MODULES = ("cmvu_mode1", "tensor_slice_int8_atlas", "int_sop_accum_4")
 
 
 # The cmvu wrapper feeds its hard blocks a gated clock (an integrated clock gate:
@@ -155,7 +173,8 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
     vtr_flow = os.environ.get("VTR_FLOW_OVERRIDE") or str(
         vtr_root / "vtr_flow" / "scripts" / "run_vtr_flow.py")
 
-    exclude_names = {f"{top}.v", "tensor_slice_int8_atlas.v", *CMVU_VENDORED_EXCLUDE}
+    exclude_names = {f"{top}.v", "tensor_slice_int8_atlas.v", *CMVU_VENDORED_EXCLUDE,
+                     *SOP4_VENDORED_EXCLUDE}
     includes = []
     for pattern in ("*.v", "*.sv"):
         for v in sorted(design_v.parent.glob(pattern)):
@@ -238,9 +257,31 @@ def run_flow(rtl, run_dir, vtr_root, top="myproject", arch=None, extra_args=(),
     """
     run_dir = Path(run_dir)
     design_v = preprocess(rtl, run_dir / f"{top}.v")
-    run_vtr(design_v, run_dir, vtr_root, top=top, inc_files=inc_files,
-           arch=arch, extra_args=extra_args)
-    return extract_results(run_dir)
+    try:
+        run_vtr(design_v, run_dir, vtr_root, top=top, inc_files=inc_files,
+               arch=arch, extra_args=extra_args)
+    except RuntimeError:
+        # A design larger than the fixed-size device is a result, not a flow failure: report
+        # what it needs against what the device has.
+        nofit = device_too_small(run_dir)
+        if nofit is None:
+            raise
+        return nofit
+    return {**extract_results(run_dir), "fits": True}
+
+
+def device_too_small(run_dir):
+    """{'fits': False, 'required': {...}, 'available': {...}} when VPR stopped because no device
+    holds the packed netlist, else None. Keys use RES_COLS names (CLB, MEM, ...)."""
+    for log in sorted(Path(run_dir).glob("**/vpr_stdout.log")) + sorted(Path(run_dir).glob("**/vpr.out")):
+        m = re.search(r"Failed to find device which satisfies resource requirements required: (.*?) \(available (.*?)\)",
+                      log.read_text(errors="ignore"))
+        if m:
+            def counts(text):
+                return {RES_TOKENS[k]: int(v) for k, v in re.findall(r"(\w+): (\d+)", text) if k in RES_TOKENS}
+            return {"fits": False, "required": counts(m.group(1)), "available": counts(m.group(2)),
+                    **{c: counts(m.group(1)).get(c, 0) for c in RES_COLS}, "Fmax": None}
+    return None
 
 
 def format_results(name, res):

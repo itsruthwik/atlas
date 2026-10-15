@@ -4,6 +4,12 @@ jojo-track/
 jojo-loop/
 fpt-experiments/
 experiments/
+!experiments/
+experiments/*
+!experiments/real-designs/
+experiments/real-designs/*
+!experiments/real-designs/jet-tagging-qonnx/
+!experiments/real-designs/jet-tagging-qonnx/**
 
 temp_space/
 temp_gpu/
@@ -22,4 +28,5 @@ gemm-ip-gen/temp_space/
 hls4ml/temp_space/
 docs/*.md
 
-configs/
+configs*
+examples*

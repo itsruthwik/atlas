@@ -910,13 +910,14 @@ vtr_flow/arch/COFFE_22nm/arch_for_paper_jun_2021/k6FracN10LB_mem20K_complexDSP_c
 
     </fixed_layout>  -->
 
-      <!-- atlas: tensor_slice in a Versal-class fabric, 210 x 282 (280 interior rows). memory at x = 2 + 16k and dsp_top at
+      <!-- atlas: tensor_slice in a Versal-class fabric, 204 x 282 (280 interior rows). memory at x = 2 + 16k and dsp_top at
          x = 6 + 16k across the full width (mylayout's original spacing);
          23 tensor_slice_top columns in a central band every 4 columns (x = 60 .. 148), each with
          clb on both sides and none beside memory or dsp_top; clb elsewhere.
-         Sites: 44520 clb, 910 dsp_top, 1820 memory, 805 tensor_slice_top; core 2127.0M MWTA.
+         Column positions above are from before this step. Total area equalized to the baseline arch's (2100.5M MWTA) with clb columns only, after two clb columns became memory columns (back to the baseline's 2100 memory tiles).
+         Sites: 42280 clb, 910 dsp_top, 2100 memory, 805 tensor_slice_top; core 2103.0M MWTA, grid 204 x 282.
          The only active layout in this file. -->
-    <fixed_layout name="atlas" width="210" height="282">
+    <fixed_layout name="atlas" width="204" height="282">
       <perimeter type="io" priority="101"/>
       <corners type="EMPTY" priority="102"/>
       <fill type="clb" priority="10"/>
@@ -924,51 +925,53 @@ vtr_flow/arch/COFFE_22nm/arch_for_paper_jun_2021/k6FracN10LB_mem20K_complexDSP_c
       <col type="dsp_top" startx="6" starty="1" priority="20"/>
       <col type="memory" startx="18" starty="1" priority="20"/>
       <col type="dsp_top" startx="22" starty="1" priority="20"/>
-      <col type="memory" startx="34" starty="1" priority="20"/>
-      <col type="dsp_top" startx="38" starty="1" priority="20"/>
-      <col type="memory" startx="50" starty="1" priority="20"/>
-      <col type="dsp_top" startx="54" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="60" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="64" starty="1" priority="20"/>
-      <col type="memory" startx="66" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="68" starty="1" priority="20"/>
-      <col type="dsp_top" startx="70" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="72" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="76" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="80" starty="1" priority="20"/>
-      <col type="memory" startx="82" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="84" starty="1" priority="20"/>
-      <col type="dsp_top" startx="86" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="88" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="92" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="96" starty="1" priority="20"/>
-      <col type="memory" startx="98" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="100" starty="1" priority="20"/>
-      <col type="dsp_top" startx="102" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="104" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="108" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="112" starty="1" priority="20"/>
-      <col type="memory" startx="114" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="116" starty="1" priority="20"/>
-      <col type="dsp_top" startx="118" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="120" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="124" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="128" starty="1" priority="20"/>
-      <col type="memory" startx="130" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="132" starty="1" priority="20"/>
-      <col type="dsp_top" startx="134" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="136" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="140" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="144" starty="1" priority="20"/>
-      <col type="memory" startx="146" starty="1" priority="20"/>
-      <col type="tensor_slice_top" startx="148" starty="1" priority="20"/>
-      <col type="dsp_top" startx="150" starty="1" priority="20"/>
-      <col type="memory" startx="162" starty="1" priority="20"/>
-      <col type="dsp_top" startx="166" starty="1" priority="20"/>
-      <col type="memory" startx="178" starty="1" priority="20"/>
-      <col type="dsp_top" startx="182" starty="1" priority="20"/>
-      <col type="memory" startx="194" starty="1" priority="20"/>
-      <col type="dsp_top" startx="198" starty="1" priority="20"/>
+      <col type="memory" startx="32" starty="1" priority="20"/>
+      <col type="dsp_top" startx="36" starty="1" priority="20"/>
+      <col type="memory" startx="47" starty="1" priority="20"/>
+      <col type="dsp_top" startx="51" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="57" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="61" starty="1" priority="20"/>
+      <col type="memory" startx="63" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="65" starty="1" priority="20"/>
+      <col type="dsp_top" startx="67" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="69" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="73" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="77" starty="1" priority="20"/>
+      <col type="memory" startx="79" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="81" starty="1" priority="20"/>
+      <col type="dsp_top" startx="83" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="85" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="89" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="93" starty="1" priority="20"/>
+      <col type="memory" startx="95" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="97" starty="1" priority="20"/>
+      <col type="dsp_top" startx="99" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="101" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="105" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="109" starty="1" priority="20"/>
+      <col type="memory" startx="111" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="113" starty="1" priority="20"/>
+      <col type="dsp_top" startx="115" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="117" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="121" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="125" starty="1" priority="20"/>
+      <col type="memory" startx="127" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="129" starty="1" priority="20"/>
+      <col type="dsp_top" startx="131" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="133" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="137" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="141" starty="1" priority="20"/>
+      <col type="memory" startx="143" starty="1" priority="20"/>
+      <col type="tensor_slice_top" startx="145" starty="1" priority="20"/>
+      <col type="dsp_top" startx="147" starty="1" priority="20"/>
+      <col type="memory" startx="159" starty="1" priority="20"/>
+      <col type="dsp_top" startx="163" starty="1" priority="20"/>
+      <col type="memory" startx="174" starty="1" priority="20"/>
+      <col type="dsp_top" startx="178" starty="1" priority="20"/>
+      <col type="memory" startx="189" starty="1" priority="20"/>
+      <col type="memory" startx="12" starty="1" priority="20"/>
+      <col type="memory" startx="153" starty="1" priority="20"/>
+      <col type="dsp_top" startx="193" starty="1" priority="20"/>
     </fixed_layout>
   </layout>
   <device>
