@@ -24,13 +24,23 @@ side owns each decision, and where the two currently disagree.
 | [`hls4ml-gemm/`](hls4ml-gemm/) | hls4ml with the GEMM-IP passes, templates and writers (Catapult and Vitis backends) |
 | [`gemm-ip-gen/`](gemm-ip-gen/) | GEMM core generator — Verilog cores, wrappers, C++ behavioural model, integration manifest |
 | `hls4ml-gemm/test/pytest/test_catapult_gemm.py` | smoke test: Dense / Conv1D / Conv2D codegen through the Catapult GEMM-IP path |
+| [`run_atlas_flow.py`](run_atlas_flow.py) | end-to-end driver: hls4ml config in, hls4ml + gemm-ip-gen + backend build + VTR out ([`docs/run_atlas_flow.md`](docs/run_atlas_flow.md)) |
+| [`vtr/`](vtr/) | VTR architecture XMLs (one fabric per hard-block target), cached router lookaheads, `run_vtr.py` and the batch runner `run_vtr_remote.py` |
+| `configs/` | ready-to-run hls4ml configs, `hgq2/` (Keras-3) and `qkeras/` (Keras-2 legacy) |
+| `example/` | live-model scripts (`mlp3.py`, `cnn.py`, `mha.py`, `transformer.py`, ...) |
+| `scripts/` | helpers used by the runner (`fifo_auto.py`, `dataflow_trace.py`, `map_fifo_depths.py`) |
 
 ## Quickstart
 
 ```bash
 git clone https://github.com/itsruthwik/atlas.git && cd atlas
-make setup
+make setup              # submodules + .venv (Keras-3 / HGQ2)
+make setup KERAS2=1     # also build .venv-keras2 (legacy Keras-2 / QKeras)
 ```
+
+`.venv` and `.venv-keras2` are mutually exclusive frontends: HGQ2 models go through `.venv`,
+QKeras models through `.venv-keras2`. Each carries gemm-ip-gen; the EDA tools (Catapult, Vitis,
+Vivado, VTR) come from your shell, not from the venvs.
 
 # Examples:
 
@@ -68,8 +78,23 @@ QKeras (Keras-2 legacy) — `.venv-keras2`, `-k2`:
 .venv-keras2/bin/python run_atlas_flow.py -k2 --config configs/qkeras/mlp/config-files/mlp_mvau_vitis_config.yml
 ```
 
-Add `--graph-only` to stop before codegen;
-`--no-csim` / `--no-synth` / `--skip-cosim` trim the flow stages.
+The runner takes a config and a handful of flags (all but `--config` optional):
+
+| Flag | Effect |
+|---|---|
+| `--config PATH` | required; hls4ml config (YAML/JSON) naming the model, `HLSConfig`, `Backend`, `IOType`, `OutputDir`, `ATLASConfig` |
+| `-k3` / `--keras3` (default), `-k2` / `--keras2`, `--qonnx` | model ingest, mutually exclusive: live Keras-3 / HGQ2 model (`KerasModel`), legacy `KerasJson` + `KerasH5`, or a QONNX model (`OnnxModel`) |
+| `--no-csim` | skip C simulation |
+| `--no-synth` | skip synthesis (this also skips VTR, which needs the synthesized RTL) |
+| `--skip-cosim` (alias `--no-cosim`) | skip RTL cosim, which runs by default |
+| `--impl` | after csynth, run the full Vivado synth + place + route on the exported RTL (needs `vivado` and a licensed part; off by default) |
+| `--skip-vtr` (alias `--no-vtr`) | skip VTR place-and-route, which runs by default after synthesis and needs `VTR_ROOT` (otherwise it is skipped with a note) |
+| `--dump-graph` | write the pre-codegen graph to `<output_dir>/graph_dump.json`, then continue |
+| `--graph-only` | stop after convert (no write, gemm-ip-gen or build, so no EDA tool); implies `--dump-graph` |
+| `--codegen-only` (alias `--write-only`) | stop after hls4ml codegen (convert + write); no gemm-ip-gen, no csim / synthesis / cosim, so no EDA tool |
+| `--fifo-auto` | size every inter-layer FIFO from a paced deep-FIFO reference cosim first, then run with those depths in place of the config's `InputFifoDepth` entries |
+
+See [`docs/run_atlas_flow.md`](docs/run_atlas_flow.md) for the semantics of each.
 
 ## Enabling the GEMM path for a layer in an hls4ml config:
 
@@ -79,8 +104,10 @@ config['LayerName'][layer]['Strategy'] = 'GEMM'
 
 `Strategy: 'GEMM'` is the single opt-in, and resolves at `Model`, `LayerType` or `LayerName`
 level — so a model-wide default is just `config['Model']['Strategy'] = 'GEMM'`. Supported for
-Dense, Conv1D, Conv2D and EinsumDense; conv layers require `io_stream`, `channels_last`,
-stride 1, valid padding and no dilation, and anything outside that is rejected with an error.
+Dense, Conv1D, Conv2D and EinsumDense; conv layers require `channels_last`, valid padding and
+no dilation (any stride: strided convs go through an im2col stage), and anything outside that
+is rejected with an error. See [`hls4ml-gemm/GEMM_IP_PATH.md`](hls4ml-gemm/GEMM_IP_PATH.md) for
+the lowering.
 
 Selecting the gemm-ip-gen target (`ATLASConfig`) — when driving a design through
 `run_atlas_flow.py`, the config file carries a top-level `ATLASConfig` section (a
@@ -90,7 +117,7 @@ names which gemm-ip-gen target generates the IP:
 ```yaml
 ATLASConfig:
   Model:
-    Target: tensor_slice        # tensor_slice | generic | mvau — model-wide default
+    Target: tensor_slice        # tensor_slice | generic | mvau | cmvu | cmvu_v2 | cmvu_v3 | sop4 — model-wide default
     Backend: catapult         # model-level; the run backend / tool source of truth
   LayerName:
     attn_qk:
@@ -107,6 +134,25 @@ weld-consistent pair), so a GEMM design runs with no `ATLASConfig` at all.
 every resolved `Target` must be welded to that backend's tool (checked against gemm-ip-gen, not a
 hardcoded table), so an incompatible target errors and mixed-tool builds cannot arise.
 Baseline/soft-logic designs emit no GEMM IP and need no `Target`.
+
+The registered gemm-ip-gen targets (`python -m gemm_ip --list-targets`):
+
+| Target | Hardblock | Tool | VTR fabric (`vtr/`) |
+|---|---|---|---|
+| `generic` | resource-only soft-logic kernel (no hardblock) | Vitis or Catapult | none |
+| `tensor_slice` | INT8 tensor-slice systolic block | Catapult | tensor_slice (default fabric) |
+| `mvau` | FINN RTL MVU blackboxed into a Vitis dataflow top | Vitis | n/a (Vitis) |
+| `cmvu` | `cmvu_mode1` block, 4 (K) x 8 (N) | Catapult | `cmvu` |
+| `cmvu_v2` | same block, 8 x 8 | Catapult | `cmvu_v2` |
+| `cmvu_v3` | same block, 16 x 8 | Catapult | `cmvu_v3` |
+| `sop4` | `int_sop_accum_4` 4-product (9x9) dot-product block | Catapult | base complex-DSP fabric (sum-of-4 accum mode) |
+
+`cmvu*` and `sop4` take required `KFold` / `NFold` per-layer knobs (K / N temporal pass counts;
+`1` = fully spatial) instead of `ReuseFactor` / `FoldAxis`; they are stream-interface only. See
+[`gemm-ip-gen/src/targets/cmvu/README.md`](gemm-ip-gen/src/targets/cmvu/README.md) and
+[`gemm-ip-gen/src/targets/sop4/README.md`](gemm-ip-gen/src/targets/sop4/README.md).
+A design may use one hard-block target (plus `generic` layers), except `tensor_slice` + `cmvu`,
+which share a mixed fabric; any other mix of hard-block targets is rejected at the VTR step.
 
 ## License
 
