@@ -3,13 +3,12 @@ CLAUDE.md
 jojo-track/
 jojo-loop/
 fpt-experiments/
-experiments/
-!experiments/
+# experiments/: only the runnable scripts and sources are tracked
 experiments/*
-!experiments/real-designs/
-experiments/real-designs/*
-!experiments/real-designs/jet-tagging-qonnx/
-!experiments/real-designs/jet-tagging-qonnx/**
+!experiments/README.md
+!experiments/run_rf1.py
+!experiments/benchmarks/
+!experiments/tools/
 
 temp_space/
 temp_gpu/
@@ -30,3 +29,7 @@ docs/*.md
 
 configs*
 examples*
+
+# local only: remote VTR batches and cached VPR router lookaheads (VPR computes one when absent)
+vtr/run_vtr_remote.py
+vtr/*.capnp

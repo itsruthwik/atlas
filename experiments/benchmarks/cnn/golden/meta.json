@@ -1,0 +1,16 @@
+{
+ "design": "cnn",
+ "fingerprint": "11cf59ed70ab2be173ef6d229511677b331988e486f192d3929b9af719fd8118",
+ "method": "eager model(x, training=False)",
+ "frac_bits": 9,
+ "inputs_shape": [
+  64,
+  12,
+  12,
+  4
+ ],
+ "outputs_shape": [
+  64,
+  6
+ ]
+}

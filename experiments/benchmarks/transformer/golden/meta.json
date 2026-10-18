@@ -1,0 +1,16 @@
+{
+ "design": "transformer",
+ "fingerprint": "2e1121bafee0d5e3e5a03c720c4a123dd83ed8f154ebd65b1a9af7631a60229b",
+ "method": "eager model(x, training=False)",
+ "frac_bits": 9,
+ "inputs_shape": [
+  64,
+  16,
+  16
+ ],
+ "outputs_shape": [
+  64,
+  16,
+  16
+ ]
+}

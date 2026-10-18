@@ -497,8 +497,13 @@ def _run_fifo_auto(model, output_dir, *args, **kwargs):
         return run_atlas_flow(**a)
 
     paced = {}
+    caller_pre_build = a["pre_build"]
 
     def pre_build(p):
+        # the caller's hook first (it may edit the build script), so the reference is built as
+        # the sized runs are
+        if caller_pre_build:
+            caller_pre_build(p)
         paced["on"] = fa.insert_pacer(p, tool)
         if not paced["on"]:
             print("[fifo-auto] reference not paced (needs exactly one input stream)")

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Simulation-based FIFO sizing for any examples_dup design, on Vitis or Catapult.
+"""Simulation-based FIFO sizing for any experiments design, on Vitis or Catapult.
 
 Used by run_atlas_flow(..., fifo_auto=True) / `run_atlas_flow.py --fifo-auto` (and so by every
-examples_dup design script's --flow runs); also runnable on a finished reference project to see the
+experiments design script's --flow runs); also runnable on a finished reference project to see the
 classification:
 
     .venv/bin/python scripts/fifo_auto.py <ref_prj> --tool vitis|catapult [--out DIR]

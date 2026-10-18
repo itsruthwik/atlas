@@ -188,7 +188,7 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
         subprocess.run(["rm", "-rf", str(temp)], check=True)
 
     # VPR worker threads per run; VTR_NUM_WORKERS lets a driver running several flows in
-    # parallel (tools/dse.py --jobs) keep the total thread count within the machine.
+    # parallel keep the total thread count within the machine.
     num_workers = os.environ.get("VTR_NUM_WORKERS", "8")
     cmd = [str(vtr_python), vtr_flow, str(design_v), str(arch),
            "--route_chan_width", str(ROUTE_CHAN_WIDTH), "--num_workers", num_workers,

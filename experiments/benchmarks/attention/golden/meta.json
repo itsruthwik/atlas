@@ -1,0 +1,16 @@
+{
+ "design": "attention",
+ "fingerprint": "a68f21f01929f6fe1244b7fcb6fc2aa3c77d45953c88009d3cc103bf4f4c0474",
+ "method": "eager model(x, training=False)",
+ "frac_bits": 9,
+ "inputs_shape": [
+  64,
+  12,
+  24
+ ],
+ "outputs_shape": [
+  64,
+  12,
+  24
+ ]
+}

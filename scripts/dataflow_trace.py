@@ -58,7 +58,7 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-XSIM = '/mnt/vault1/tools/AMD/Vivado/2024.1/bin/xsim'
+XSIM = os.environ.get('ATLAS_XSIM') or shutil.which('xsim') or 'xsim'  # Vivado's xsim, from PATH
 
 TRACE_TCL = r"""# Log every dataflow process's block handshake and every FIFO's push/pop/full/empty.
 set dut /apatb_myproject_top/AESL_inst_myproject
