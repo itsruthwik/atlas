@@ -9,6 +9,8 @@ experiments/*
 !experiments/run_rf1.py
 !experiments/benchmarks/
 !experiments/tools/
+!experiments/rtl-baseline/
+experiments/rtl-baseline/runs/
 
 temp_space/
 temp_gpu/
