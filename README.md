@@ -23,11 +23,9 @@ side owns each decision, and where the two currently disagree.
 |---|---|
 | [`hls4ml-gemm/`](hls4ml-gemm/) | hls4ml with the GEMM-IP passes, templates and writers (Catapult and Vitis backends) |
 | [`gemm-ip-gen/`](gemm-ip-gen/) | GEMM core generator — Verilog cores, wrappers, C++ behavioural model, integration manifest |
-| `hls4ml-gemm/test/pytest/test_catapult_gemm.py` | smoke test: Dense / Conv1D / Conv2D codegen through the Catapult GEMM-IP path |
 | [`run_atlas_flow.py`](run_atlas_flow.py) | end-to-end driver: hls4ml config in, hls4ml + gemm-ip-gen + backend build + VTR out ([`docs/run_atlas_flow.md`](docs/run_atlas_flow.md)) |
 | [`vtr/`](vtr/) | VTR architecture XMLs (one fabric per hard-block target), cached router lookaheads, `run_vtr.py` and the batch runner `run_vtr_remote.py` |
 | `example/` | live-model scripts and ready-to-run hls4ml configs |
-| `scripts/` | helpers used by the runner (`fifo_auto.py`, `dataflow_trace.py`, `map_fifo_depths.py`) |
 
 ## Quickstart
 
@@ -140,7 +138,7 @@ The registered gemm-ip-gen targets (`python -m gemm_ip --list-targets`):
 |---|---|---|---|
 | `generic` | resource-only soft-logic kernel (no hardblock) | Vitis or Catapult | none |
 | `tensor_slice` | INT8 tensor-slice systolic block | Catapult | tensor_slice (default fabric) |
-| `mvau` | FINN RTL MVU blackboxed into a Vitis dataflow top | Vitis | n/a (Vitis) |
+| `mvau` | DSP58 dot product mode | Vitis | n/a (Vitis) |
 | `cmvu` | `cmvu_mode1` block, 4 (K) x 8 (N) | Catapult | `cmvu` |
 | `cmvu_v2` | same block, 8 x 8 | Catapult | `cmvu_v2` |
 | `cmvu_v3` | same block, 16 x 8 | Catapult | `cmvu_v3` |
@@ -155,4 +153,10 @@ which share a mixed fabric; any other mix of hard-block targets is rejected at t
 
 ## License
 
-hls4ml is Apache-2.0 (see [`hls4ml-gemm/LICENSE`](hls4ml-gemm/LICENSE)).
+Each component carries its own license:
+
+| Component | License |
+|---|---|
+| [`gemm-ip-gen/`](gemm-ip-gen/) | Apache-2.0 ([`LICENSE`](gemm-ip-gen/LICENSE)); the FINN RTL it includes is BSD-3-Clause ([`NOTICE`](gemm-ip-gen/NOTICE)) |
+| [`hls4ml-gemm/`](hls4ml-gemm/) | Apache-2.0 ([`LICENSE`](hls4ml-gemm/LICENSE)) |
+| [`HGQ2/`](HGQ2/) | LGPL-3.0 ([`LICENSE`](HGQ2/LICENSE)) |
