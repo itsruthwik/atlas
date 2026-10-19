@@ -328,9 +328,7 @@ def msim_dir(prj):
 
 def find_wlf2vcd():
     w = os.environ.get('ATLAS_WLF2VCD') or shutil.which('wlf2vcd')
-    if w and Path(w).exists():
-        return w
-    return next((str(p) for p in sorted(Path('/opt/siemens').glob('questasim*/**/wlf2vcd'))), None)
+    return w if w and Path(w).exists() else None
 
 
 # Signals kept from the WLF. Data buses are dropped (they are per-bit and dominate the size).

@@ -38,6 +38,7 @@ FLOWS = {
     'vitis-gemm':       ('vitis',    'prj_vitis_gemm',       None),
 }
 SEEDS = (2, 3, 4)
+NO_RTL_ARGS = ('--csim-only', '--codegen-only', '--graph-only')
 
 
 def vtr(prj, fabric, seeds, log):
@@ -80,7 +81,8 @@ def run(design, flow, extra, a):
     backend, prj_name, fabric = FLOWS[flow]
     cmd = [sys.executable, '-m', f'experiments.benchmarks.{design}.{design}_{backend}', '--flow', flow, *extra]
     log_f = RUNS / design / f'{flow}.log'
-    do_vtr = fabric and not a.no_vtr
+    # runs that stop before synthesis leave no RTL to place and route
+    do_vtr = fabric and not a.no_vtr and not any(x in extra for x in NO_RTL_ARGS)
     if a.dry_run:
         print(' '.join(cmd) + (f'   + VTR {fabric}, seeds {a.seeds}' if do_vtr else ''))
         return design, flow, True

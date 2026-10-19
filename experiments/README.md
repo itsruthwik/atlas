@@ -44,7 +44,7 @@ then VPR on the same netlist for placement seeds 2, 3 and 4 (`--seeds`). Results
 ## Requirements
 
 - Python env: the repo `.venv` (Keras 3 / HGQ2, the `hls4ml-gemm` submodule).
-- Catapult HLS on `PATH` for the Catapult flows; Vitis HLS and Vivado 2024.1 for the Vitis flows.
+- Catapult HLS and Questa (`vsim`, `wlf2vcd`) on `PATH` for the Catapult flows; Vitis HLS and Vivado 2024.1 for the Vitis flows.
 - VTR: set `VTR_ROOT` to a VTR checkout (with its `.venv` and `vtr_flow/`), or pass `--no-vtr`.
 - If `hls_model.compile()` fails with a `GLIBCXX` error, put your HLS tool's gcc runtime first on
   `LD_LIBRARY_PATH`.

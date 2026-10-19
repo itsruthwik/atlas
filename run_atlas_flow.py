@@ -1362,7 +1362,7 @@ def _catapult_cosim_latency(prj, simlog):
     beats = _catapult_handshake_beats(simlog.parent)
     if not beats:
         print("    skipped: could not read the top-level handshakes from vsim.wlf "
-              "(needs Questa's wlf2vcd: PATH, ATLAS_WLF2VCD, or /opt/siemens/questasim*).")
+              "(needs Questa's wlf2vcd on PATH or in ATLAS_WLF2VCD).")
         return None
     return _frame_latency_from_beats(
         beats, n_frames, clk_ps, "Catapult SCVerify waveform "
@@ -1375,9 +1375,7 @@ def _catapult_handshake_beats(msim_dir):
     {name: [t, ...]} where a beat is a clk rising edge with vld & rdy high."""
     wlf = msim_dir / "vsim.wlf"
     wlf2vcd = os.environ.get("ATLAS_WLF2VCD") or shutil.which("wlf2vcd")
-    if not (wlf2vcd and Path(wlf2vcd).exists()):
-        wlf2vcd = next((str(p) for p in sorted(Path("/opt/siemens").glob("questasim*/**/wlf2vcd"))), None)
-    if not wlf.exists() or not wlf2vcd:
+    if not wlf.exists() or not (wlf2vcd and Path(wlf2vcd).exists()):
         return None
     vcd = msim_dir / "myproject.vcd"
     r = subprocess.run([wlf2vcd, str(wlf), "-o", str(vcd)], capture_output=True, text=True)
