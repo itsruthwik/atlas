@@ -1,8 +1,8 @@
-# mvau target — FINN's RTL MVU as a Vitis GEMM IP
+# mvau target — DSP58 dot-product-mode MVU as a Vitis GEMM IP
 
-`mvau` wraps FINN's matrix–vector unit (`mvu_vvu_axi` + the DSP58 compute core +
-`memstream`, vendored under `rtl_static/`) into an RTL blackbox that hls4ml calls
-directly from its top-level dataflow region. This file is the operating summary:
+`mvau` is a DSP58 dot-product-mode MVU (vendored FINN RTL: `mvu_vvu_axi` + the
+DSP58 compute core + `memstream`, under `rtl_static/`) packaged as a Vitis
+RTL-blackbox IP that hls4ml calls directly from its top-level dataflow region. This file is the operating summary:
 what the IP's boundary is, what throughput to expect, when it runs at the
 requested ReuseFactor and how to pick the fold knobs so that it does. The knob
 semantics and the RTL parameter contract are in `docs/`.
@@ -20,8 +20,8 @@ hls4ml's own row widths, exact bit counts:
 | C out | one `N*out_width`-bit row per beat, M beats per node | same |
 
 Everything between hls4ml's row and the core's beat protocol happens inside the
-shim: zero-padding K to `k_pad`, the SF-way SIMD fan-out, the wide-to-narrow
-loader gearbox (two-operand), the NF-beat result stitch, bias add and requant.
+shim: zero-padding K to `k_pad`, the SF-way SIMD fan-out, the B-beat
+hold/zero-pad stage (two-operand), the NF-beat result stitch, bias add and requant.
 hls4ml converts its array streams to and from these packed rows with two thin
 processes around the call. There is no per-node HLS wrapper and no nested
 dataflow region, which is what lets consecutive nodes overlap with no handshake
@@ -41,20 +41,16 @@ the node interval below and its `latency` runs to the last row out.
 ap_ctrl_chain handshake; up to `MAX_INFLIGHT` nodes may be admitted before the
 earlier ones have drained. Weight-stationary nodes have no per-node gap at all:
 the interval is exactly `M*SF*NF`. Two-operand nodes additionally have to load
-B for each node, and the loader accepts one narrow beat per cycle, so
+B for each node. The loader takes one whole B row or column per cycle, so
 
 ```
-node interval = max( M*SF*NF ,  k_pad*NF  [row-major B]  or  n*SF  [col-major B] )
+node interval = max( M*SF*NF ,  k_pad  [row-major B]  or  n  [col-major B] )
 ```
 
-The loader is 2-bank ping-pong, so the load overlaps the previous node's
-compute; when the compute term is the larger the node runs at the compute II,
-otherwise it is load-bound. When the two terms are exactly equal the bank
-turnaround has no slack and the node interval alternates `M*SF*NF` and
-`M*SF*NF + 1` (measured: 8/9 and 16/17 on the mha_small attention folds), a
-cost of half a cycle per node that a fold with a little compute headroom over
-the load avoids. The first node of a run always waits for its whole B
-load before its first output, which is a one-off cost, not a steady-state one.
+The loader is 2-bank ping-pong, so the next node's B loads into the spare bank
+while the current node computes; the node runs at the compute interval unless
+the B load count is larger. The first node of a run always waits for its whole
+B load before its first output, which is a one-off cost, not a steady-state one.
 
 **Latency at the ports** (first row in to first row out, B resident):
 `fill + 2`, plus `(NF-1)*SF + 2` when `NF > 1`, where `fill = SF +
@@ -76,8 +72,9 @@ II you get is `SF*NF`, so the two coincide only when the conditions below hold.
    `SF = RF`. With `FoldAxis kn` both fold by RF and the row II is `RF*RF`; the
    manifest's `effective_reuse` reports that product.
 3. **Two-operand nodes are not load-bound.** The load term must not exceed the
-   compute term: row-major B needs `k_pad <= M*SF`, col-major B needs
-   `n <= M*NF`. Otherwise the interval is the B load count regardless of fold.
+   compute term: row-major B needs `k_pad <= M*SF*NF`, col-major B needs
+   `n <= M*SF*NF`. This only binds for very short nodes (a few rows at RF 1);
+   otherwise the interval is the B load count regardless of fold.
 4. **The surrounding design sustains it.** The IP never stalls itself, but it is
    paced by whatever feeds it and drains it: hls4ml's pack/unpack processes and
    neighbouring layers must each keep a per-frame interval at or below `M*SF*NF`.
@@ -99,14 +96,12 @@ tile.
   the II as `RF*RF`.
 - **Prefer the axis that pads least.** `FoldAxis n` pads N up to a multiple of RF
   and `FoldAxis k` pads K up to a multiple of RF; padding is wasted MACs and, on
-  the two-operand loader, wasted load beats (`k_pad`, not `K`, counts).
+  a row-major two-operand node, wasted load beats (`k_pad`, not `K`, counts).
 - **Keep SIMD a multiple of 3 where you can.** A SIMD of 3j fills each DSP58;
   anything else leaves lanes idle in the last DSP of the cascade.
-- **For two-operand nodes, fold the axis that hides the load.** Row-major B
-  (`k_pad*NF` load beats against `M*SF*NF` compute) is hidden by raising `SF`,
-  i.e. `FoldAxis k`, and is exposed by raising `NF`. Col-major B (`n*SF` against
-  `M*SF*NF`) is hidden by raising `NF`, i.e. `FoldAxis n`, and exposed by
-  raising `SF`. Short-M attention nodes (few query rows) are the ones that go
+- **For two-operand nodes, check the load term.** The B load takes `k_pad`
+  (row-major) or `n` (col-major) beats per node whatever the fold, and any fold
+  that raises `SF*NF` hides it further. Only short-M nodes at a small RF can go
   load-bound; check condition 3 above before trusting the fold's II.
 - **Tiles for capacity, not II.** `NTiles`/`KTiles` add cores in parallel to fit
   a large K or N into per-core limits; the row II is still `SF*NF` of one tile.
@@ -124,4 +119,7 @@ tile.
 - `run_rtl_tests.py` / `rtl_sv_tb.py`: the xsim regression driving the raw shims
   with random backpressure; its debug mode stamps every beat, which is how the
   numbers above were measured.
+- `rtl_static/`: the vendored FINN RTL (see `FINN_COMMIT.txt`), plus
+  `dynamic_load_2op.sv`, the local fork of FINN's `dynamic_load` that loads and
+  replays the runtime B operand of two-operand nodes.
 - `docs/`: the FINN RTL parameter contract and the full knob mapping.

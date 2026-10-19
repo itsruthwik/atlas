@@ -13,8 +13,7 @@ C = A @ B + bias                (M x N)
 Simulation and synthesis share a single structural RTL file (`{name}_core.v`):
 a grid of black-box `tensor_slice_int8_atlas` tiles, one source of truth for
 iverilog regression, Catapult SCVerify co-simulation, Catapult HLS synthesis,
-and downstream implementation. There is no separate behavioral GEMM branch —
-the earlier `ifndef SYNTHESIS` behavioral/synth split is gone.
+and downstream implementation.
 
 The package adapters preserve the public row/column API. For synthesis, they
 pack public rows/columns into 8-lane K chunks before driving the RTL wrapper.
@@ -86,7 +85,7 @@ word per beat: pass `q`'s beat `t` carries K chunks `q*k_spatial .. q*k_spatial
 padding chunks masked to zero. The RTL re-inserts the grid row/column tile
 offset from the beat index, so the deep input FIFO never stores the
 always-zero grid padding. `k_spatial == 1` keeps the single-chunk grid-padded
-width instead (today's chunked layout).
+width instead (the chunked layout).
 
 Intermediate K-spatial partial sums are INT32, so partition-level overflow is
 possible; correctness depends on quantized operand ranges and partition size.
@@ -101,7 +100,7 @@ ceil(M/8)` row tiles are covered by `mg = ceil(GRID_ROWS / RF)` row tiles per
 group, in `m_passes = ceil(GRID_ROWS / mg)` back-to-back frames; the
 legalized RF is `m_passes`. Requests above `GRID_ROWS` legalize down to
 `GRID_ROWS` (one row tile per frame) with a warning; RF=1 legalizes to
-`mg = GRID_ROWS`, `m_passes = 1` -- one frame, functionally today's
+`mg = GRID_ROWS`, `m_passes = 1` -- one frame, functionally the
 single-frame hardware. The legal range is `1..GRID_ROWS`.
 
 No new RTL: the core generated is the plain rf=1 (full-K, full-N) core sized
@@ -124,7 +123,7 @@ ceil(N/8)` column tiles are covered by `cg = ceil(GRID_COLS / RF)` column
 tiles per group, in `n_passes = ceil(GRID_COLS / cg)` back-to-back frames; the
 legalized RF is `n_passes`. Requests above `GRID_COLS` legalize down to
 `GRID_COLS` (one column tile per frame) with a warning; RF=1 legalizes to
-`cg = GRID_COLS`, `n_passes = 1` -- one frame, functionally today's
+`cg = GRID_COLS`, `n_passes = 1` -- one frame, functionally the
 single-frame hardware. The legal range is `1..GRID_COLS`.
 
 No new RTL beyond the weight ROM's group counter (see below): the core
@@ -232,7 +231,7 @@ get there:
   summed; folding K fully in time avoids it.
 
 The bias is a **compile-time constant**: one 32-bit signed lane per column,
-baked into the core as a flat `wire` from the same codes list the C behavioral
+baked into the core as a flat `wire` from the same codes list the C++ sim
 core and mvau use (`gemm_ip/biasrom.py`). It is a flat wire, not a `reg`
 array, because parmys would otherwise infer an unclocked memory and vpr would
 abort. Under fold-N the wire holds `n_passes * core_n` lanes and is indexed by
@@ -242,11 +241,6 @@ bias port, and there is no preload phase.
 
 The hls4ml-facing drain is a pure unpack: it slices `out_width` bits per
 column and reinterprets them as the result type's mantissa.
-
-The behavioral sim branch folds the whole contraction into one exact
-accumulator before stage 1, so it does not mirror the per-partition stage 1
-of the structural branch. The two agree exactly when `S1 = 0`; aligning them
-structurally is a separate item.
 
 ## Output Collector
 
@@ -268,8 +262,7 @@ Output readout is gated by a three-bit tensor-slice `op` input, with
   passes of a multi-pass frame start with `op[2] = 0` so their partial sums
   keep accumulating without being captured.
 
-`op[1]`/`op[2]` replace the accumulator lifecycle that `pe_reset` used to
-own: one wave can drain from its shadow bank while the next wave is already
+`op[1]`/`op[2]` own the accumulator lifecycle (`pe_reset` is tied off): one wave can drain from its shadow bank while the next wave is already
 computing into the (self-clearing, per-cell) live accumulators.
 
 All tiles in the grid finish together, so the column tiles of one tile-row
@@ -278,16 +271,10 @@ releases them one at a time in row-major order for their 8-row bursts,
 pulsing `op[1]` to cut a burst short; `op[2]` rides the final K pass's
 `start_mat_mul` rather than pulsing at drain time.
 
-This replaced an earlier per-tile delay-line alignment pyramid, whose shift
-registers cost sum-of-delays x 129 FFs (~6.2k on a 2x2 grid, ~29k on 4x2). That
-pyramid — and its unused buffered-synth generator — has since been removed.
-
 The `op`/`pe_reset` pins live only on the `tensor_slice_int8_atlas` black-box
-instantiation (see *Tensor-Slice Assumption* below); the RTL is structural
-only now, so there is no separate behavioral grid model driving these pins.
-Local regression is therefore compile-check only for the `op` contract
-itself; functional validation of the pins is deferred to the separate
-hardblock project's cosim. See `wrapper_run_loop.md` for the multi-frame
+instantiation (see *Tensor-Slice Assumption* below). Local regression only
+compile-checks the `op` contract; functional validation of the pins happens
+in the hard block's own cosim. See `wrapper_run_loop.md` for the multi-frame
 feed/capture schedule this overlap builds on.
 
 ## Tensor-Slice Assumption
@@ -347,7 +334,7 @@ The synth wrapper:
 - drives only the top/left boundaries from current A/B input beats
 - drives non-boundary primary inputs to zero
 - applies row, column, and per-chunk K masks
-- preloads bias into each column tile
+- adds the baked compile-time bias per column
 - uses every slice output to assemble full C rows
 
 It must not contain a second GEMM datapath.

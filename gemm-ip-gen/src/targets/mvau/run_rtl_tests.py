@@ -1,18 +1,13 @@
 #!/usr/bin/env python3
 """RTL-level (xsim) regression for the mvau target's generated shim RTL.
 
-Modeled on tensor_slice/run_rtl_tests.py, but the mvau shim instantiates FINN's
-``mvu_vvu_axi`` (which pulls in Vivado unisim primitives when not forced
-behavioral, and its cosim was previously only ever exercised via Vitis's own
-UVM-heavy ``vitis-run --tcl run_vitis.tcl`` cosim flow -- see package.py's
-``run_vitis_smoke``). This harness instead drives the raw shim RTL with a
-small hand-written self-checking SV testbench (rtl_sv_tb.py) and Xilinx's own
-xvlog/xelab/xsim directly, the way tensor_slice drives its combined core with
-iverilog -- much cheaper than a full HLS csim+csynth+cosim round trip per case.
+Drives the raw shim RTL with a self-checking SV testbench (rtl_sv_tb.py) under
+xvlog/xelab/xsim, which is much cheaper than a full HLS csim+csynth+cosim run per
+case (see package.py's ``run_vitis_smoke`` for that flow). The shim instantiates
+FINN's ``mvu_vvu_axi``, which pulls in Vivado unisim primitives unless forced
+behavioral.
 
-xvlog/xelab/xsim invocation flags below were harvested from a real
-``vitis-run --tcl run_vitis.tcl --mode hls`` cosim run (PASS) and a hand
-probe of xvlog/xelab/xsim directly: xvlog analyzes glbl.v (and our sources) into the
+The xvlog/xelab/xsim invocation is: xvlog analyzes glbl.v (and our sources) into the
 ``work`` library; xelab elaborates ``tb glbl`` with
 ``--timescale 1ns/1ps -relax -L unisims_ver -L unimacro_ver -L secureip``;
 xsim runs the elaborated snapshot in batch mode with ``-R``.
@@ -34,14 +29,14 @@ from . import rtl as _rtl
 from . import package as _pkg
 from . import rtl_sv_tb as _tb
 
-REPO_ROOT = SRC.parent.parent  # ./gemm-ip-gen/src -> gemm-ip-gen -> atlas/
-WORK_ROOT = REPO_ROOT / "temp_space" / "mvau_rtl_tests"
+WORK_ROOT = Path(tempfile.gettempdir()) / "mvau_rtl_tests"
 
 _COMMON = dict(weight_precision="fixed<8,4>", input_precision="fixed<8,4>",
               output_precision="fixed<16,6>", accum_precision="fixed<20,8>",
               part="xcve2802-vsvh1760-2MP-e-S", clock_period_ns=5)
 
-VITIS_SETTINGS = "/mnt/vault1/tools/AMD/Vitis/2024.1/settings64.sh"
+# Sourced only when xvlog/xelab/xsim are not already on PATH.
+VITIS_SETTINGS = os.path.join(os.environ.get("XILINX_VITIS", ""), "settings64.sh")
 
 N_NODES = 4  # invocations/nodes per case (keeps xsim runtime small)
 
@@ -187,8 +182,8 @@ def _build_2op_case(work, name, shape, seed, kind=None, backpressure=True, fsm_d
     (work / f"{module_name}.v").write_text(core_v)
 
     # Raw, unpadded boundary (rtl.two_operand_ports): A one K-row/beat, B one
-    # N-row (mode 0) / K-column (mode 1) per beat, P one N-row/beat. The wide-to-
-    # narrow loader gearbox and the K-padding live inside the shim now.
+    # N-row (mode 0) / K-column (mode 1) per beat, P one N-row/beat. The B-beat
+    # hold/zero-pad stage and the K-padding live inside the shim.
     K = plan["k"]
     ports = _rtl.two_operand_ports(plan, t, mode)
     ab_bits, bb_bits, pb_bits = ports["a"], ports["b"], ports["p"]
@@ -244,8 +239,7 @@ CASES = {
         work, "e", (2, 4, 4), seed, pe=4, simd=4,
         backpressure=kw.get("backpressure", True), fsm_debug=kw.get("fsm_debug", False)),
     "e2_2op_register_col_major": lambda work, seed, **kw: _build_2op_case(
-        # DEPTH==1 (SF=NF=1), Mode B: the RF=1 Mode-B gap the DEPTH==1 port onto
-        # dynamic_load_2op was meant to close (see plan.md's "Cleanup" step 2).
+        # Mode B with DEPTH==1 (SF=NF=1): the fully-spatial col-major case.
         work, "e2", (2, 4, 4), seed, pe=4, simd=4, mode=1,
         backpressure=kw.get("backpressure", True), fsm_debug=kw.get("fsm_debug", False)),
     "f_2op_memstream": lambda work, seed, **kw: _build_2op_case(
@@ -394,13 +388,6 @@ def run_case(case_name, seed=1, keep=False, env=None, backpressure=True, fsm_deb
     for cand in Path(env["XILINX_VIVADO"]).glob("data/verilog/src/glbl.v") if env.get("XILINX_VIVADO") else []:
         glbl = cand
         break
-    if glbl is None:
-        # search common install roots
-        for root in ("/mnt/vault1/tools/AMD/2025.2", "/mnt/vault1/tools/AMD/Vivado/2024.1"):
-            cand = Path(root) / "data" / "verilog" / "src" / "glbl.v"
-            if cand.is_file():
-                glbl = cand
-                break
     sv_sources = [str(work / s) for s in STATIC_SOURCES] + [str(f) for f in core_files] + [str(work / "tb.sv")]
     if glbl:
         sv_sources.append(str(glbl))
@@ -436,7 +423,7 @@ def run_case(case_name, seed=1, keep=False, env=None, backpressure=True, fsm_deb
         if line.startswith("NODE ") and "ready=" in line:
             # NODE <i> ready=<c> -- the pipelined driver's ready stamp (per-node
             # input-side completion; may fire many cycles before that node's
-            # own done stamp, since nodes are now allowed to overlap)
+            # own done stamp, since nodes may overlap)
             parts = line.split()
             ready_by_node[int(parts[1])] = int(parts[2].split("=", 1)[1])
         elif line.startswith("NODE ") and "done=" in line:
@@ -535,7 +522,7 @@ def main():
     ap = argparse.ArgumentParser(description="RTL-level xsim test for the mvau shim")
     ap.add_argument("--cases", nargs="*", choices=list(CASES), help="subset of cases")
     ap.add_argument("--seeds", nargs="*", type=int, default=[1])
-    ap.add_argument("--keep", action="store_true", help="keep temp_space/mvau_rtl_tests/* dirs")
+    ap.add_argument("--keep", action="store_true", help="keep the per-case work dirs under the temp dir")
     args = ap.parse_args()
     return run(cases=args.cases, seeds=args.seeds, keep=args.keep)
 

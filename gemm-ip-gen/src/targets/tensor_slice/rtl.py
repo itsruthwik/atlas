@@ -26,9 +26,7 @@ tail_mask_hex, vm, _total_cycles = _geometry.tail_mask_hex, _geometry.vm, _geome
 # (never saturate):
 #   stage 1 (in-slice, S1): round-half-up shift by S1, wrap to 32 bits. S1 is a
 #     Verilog module PARAMETER on the tensor_slice_int8_atlas black box, not a port;
-#     the sim behavioural model applies it once to the exact full sum (see the
-#     "Sim vs synth branches" note in the plan -- phase 2 moves this per-K-
-#     partition).
+#     the slice model applies it once to the exact full sum.
 #   stage 2 (in the wrapper, S2): sum the 32-bit partials in 32-bit WRAPPING
 #     arithmetic, add the bias (32-bit signed, baked at the intermediate scale
 #     gemm_frac - S1), round-half-up shift by S2, wrap to out_width.
@@ -38,7 +36,7 @@ tail_mask_hex, vm, _total_cycles = _geometry.tail_mask_hex, _geometry.vm, _geome
 
 
 def _bias_rom_block(bias_codes, rom_name="bias_rom", width=32):
-    """Compile-time bias constant (decision 4): one *width*-bit signed lane per
+    """Compile-time bias constant: one *width*-bit signed lane per
     output column, rendered from the SAME codes list the C behavioral core
     bakes as a static array (``gemm_ip.biasrom``).
 
@@ -65,52 +63,10 @@ def _bias_lane(rom_name, idx_expr, width=32):
     return f"$signed({rom_name}[({idx_expr}) * {width} +: {width}])"
 
 
-def _fold_n_bias_group_decl(n_passes, reg_name="bias_grp_ctr"):
-    """Independent fold-N group counter for the bias ROM (synth branches).
-
-    Legacy helper: no generator calls it any more (the emit side tracks its
-    group with the pop-advanced ``out_grp`` instead).  Mirrors the idle-beat
-    ``grp_ctr`` of ``_weight_rom_block`` (advances once per frame boundary, on
-    the idle beat right after a frame's feed beats, which gapless frames do not
-    have), but is
-    NOT tied to weight-stationarity -- fold-N + bias must work with an
-    external b_cols port too, where no weight ROM/grp_ctr exists at all.
-
-    CAUTION (this is the bug the fold-N + bias item exists to avoid): this
-    live counter tracks the group being FED, which advances as soon as a
-    frame's beats stop (well before that same frame's own K-contraction
-    pipeline latency + drain complete). It is NOT the right index to read
-    the bias ROM with at EMIT time for THAT frame -- callers must latch a
-    frozen per-frame copy (e.g. at the frame's first beat, before the
-    new frame's own feed can retire and advance this counter again) and use
-    the frozen copy in the drain/stage-2 lookup instead of this live one.
-    """
-    if int(n_passes) <= 1:
-        return "", ""
-    decl = f"""
-    // Fold-N bias group counter (independent of the weight ROM's grp_ctr --
-    // must work with an external b_cols port too). Advances once per frame
-    // boundary; CALLERS MUST LATCH a frozen per-frame copy for the drain
-    // (see _fold_n_bias_group_decl's docstring).
-    reg [15:0] {reg_name};
-    reg {reg_name}_was_feeding;"""
-    body = f"""
-            if (!in_valid) begin
-                if ({reg_name}_was_feeding) begin
-                    if ({reg_name} + 16'd1 >= 16'd{n_passes}) {reg_name} <= 16'd0;
-                    else {reg_name} <= {reg_name} + 16'd1;
-                end
-                {reg_name}_was_feeding <= 1'b0;
-            end else begin
-                {reg_name}_was_feeding <= 1'b1;
-            end"""
-    return decl, body
-
-
 def _stage1_function(s1, func_name="stage1"):
-    """Sim-branch stage 1: round-half-up shift the exact 32-bit sum by *s1*
+    """Stage 1: round-half-up shift the exact 32-bit sum by *s1*
     bits, then wrap to 32. ``s1 == 0`` is a true pass-through (the raw sum,
-    no rounding) -- decision 2 in the plan.
+    no rounding).
     """
     if s1 and s1 > 0:
         half = 1 << (s1 - 1)
@@ -135,8 +91,8 @@ def _stage2_function(s2, out_width, func_name="stage2"):
     bias to the (already 32-bit-wrapping-summed) partial, round-half-up shift
     by *s2*, wrap to *out_width*. Both inputs are 32-bit signed; the addition
     ``sum_partials + bias_val`` truncates (Verilog assignment semantics) to
-    the declared 32-bit ``biased`` reg, which is exactly the 32-bit wrap the
-    plan calls for. ``s2 == 0`` skips the half-LSB round (identity shift).
+    the declared 32-bit ``biased`` reg, which is exactly the required 32-bit
+    wrap. ``s2 == 0`` skips the half-LSB round (identity shift).
     """
     half = (1 << (s2 - 1)) if s2 and s2 > 0 else 0
     shift = int(s2) if s2 else 0
@@ -243,7 +199,7 @@ def _require_symmetric_quant(a_zero_point=0, b_zero_point=0,
 
     Scope decision: every quantizer is symmetric-style fixed-point, so the
     zero-point machinery (feed-side bit-7 flip + post-accumulation
-    correction) has been removed from all emitters. A nonzero value here is
+    correction) is not implemented in any emitter. A nonzero value here is
     a caller error and is never silently ignored. Unsigned operands narrower
     than 8 bits need no offset (bit 7 is never set) and remain supported.
     """
@@ -303,7 +259,7 @@ def _weight_rom_block(b_width, weight_rom, n, input_beats, n_passes=1, passes=1,
     # (pass stride == n), which only matches build_weight_rom_fold_n's layout
     # when passes == 1; with passes > 1 a group's K-passes are strided by
     # n_passes*n (not contiguous), so that feeder would read another group's
-    # pass-0 columns for pass > 0 -- the tensor-slice-kn-fold-cosim-mismatch bug.
+    # pass-0 columns for pass > 0.
     # Track the K-pass index (pass_ctr == kc) explicitly and compute the read
     # address for the NEXT beat straight from (kc, ng, t) next-state values, the
     # same registered-address trick VTR needs (mirrors the structural wrapper's
@@ -605,32 +561,25 @@ def _generate_general_synth_verilog(m, k, n, module_name="gemm_grid_wrapper", k_
                                      a_replay_n_passes=None):
     """Unified internal SYNTH emitter.
 
-    Per the confirmed tensor-slice contract, the general grid is ``k_spatial``
-    copies of an ``Ms x Ns`` FLOWING grid (A left->right, B top->bottom):
+    The general grid is ``k_spatial`` copies of an ``Ms x Ns`` FLOWING grid (A left->right, B top->bottom):
     K-in-time (K passes/chunks) is a single copy accumulating internally
     across K chunks (no external reduction) -- this is the ``k_spatial == 1``
-    branch below, byte-identical to the old standalone ``generate_synth_verilog``.
+    branch below; ``generate_synth_verilog`` is a thin wrapper around it.
     K-in-space (``k_spatial > 1``) is ``k_spatial`` INDEPENDENT copies whose
-    32-bit partials are reduced EXTERNALLY in the wrapper -- the branch below,
-    byte-identical to the old standalone ``generate_k_spatial_synth_verilog``
-    (itself already byte-identical to the k_spatial==1 branch when
-    k_spatial==1, which is why that case delegates here with k_spatial=1
-    rather than duplicating the branch below).
+    32-bit partials are reduced EXTERNALLY in the wrapper -- the branch below;
+    ``generate_k_spatial_synth_verilog`` is a thin wrapper around it.
 
-    2a-ii is a PURE refactor: fold-M/fold-N and k-spatial full-K/multi-pass
-    all already fall out of the existing per-branch parameters (core_m/core_n
-    sizing done by callers, ``n_passes``/``k_spatial`` sizing the grid and
-    wrapper counters) exactly as before -- no new combined M+K+N folding is
-    implemented here (deferred to 2b-2e).
+    Single-axis folds (fold-M, fold-N, k-spatial) fall out of the per-branch
+    parameters; combined M+K+N folding is handled by _general_synth_combined_fold.
     """
     _require_symmetric_quant(a_zero_point, b_zero_point,
                              a_zero_point_correct, b_zero_point_correct,
                              who=f"{module_name} (_generate_general_synth_verilog)")
-    # ── Combined-fold dispatch (2b, ADDITIVE) ────────────────────────────────
-    # 2+ of {m_passes, k time-passes, n_passes} folding routes to the new,
-    # separate _general_synth_combined_fold path; single-axis geometries fall
-    # through to the two verified branches below UNCHANGED (byte-identical --
-    # m_passes/logical_m/logical_n are simply never read on those paths).
+    # ── Combined-fold dispatch ───────────────────────────────────────────────
+    # 2+ of {m_passes, k time-passes, n_passes} folding routes to
+    # _general_synth_combined_fold; single-axis geometries fall
+    # through to the two branches below (m_passes/logical_m/logical_n are
+    # never read on those paths).
     _k_chunks_for_dispatch = (k + 7) // 8
     _k_time_passes = -(-_k_chunks_for_dispatch // k_spatial)
     _folded_axes = (int(m_passes) > 1) + (_k_time_passes > 1) + (int(n_passes) > 1)
@@ -661,9 +610,8 @@ def _generate_general_synth_verilog(m, k, n, module_name="gemm_grid_wrapper", k_
     _fold_n_bias = bool(has_bias and _bias_groups > 1)
     # Multi-frame overlap: the emitted frame is always the OLDEST un-emitted
     # frame, so its fold-N bias group is tracked by a pop-advanced counter
-    # (out_grp) instead of the old "latch the live fed-group at frame start"
-    # scheme, which a pipelined feed would clobber (see _fold_n_bias_group_decl
-    # docstring: the live counter tracks the group being FED).
+    # (out_grp), because the live feed counter runs ahead of the emitted
+    # frame under overlapped frames.
     _bias_grp_decl, _bias_grp_body = "", ""
     grid_rows = (m + 7) // 8
     grid_cols = (n + 7) // 8
@@ -715,8 +663,8 @@ def _generate_general_synth_verilog(m, k, n, module_name="gemm_grid_wrapper", k_
 
     # Slice data pins are NOT gated on the beat window:
     # the registered beat word drives the boundary tiles' a_data/b_data directly
-    # and the slice's own start/K-count decides what it consumes. The old
-    # `in_beat_active ? word : 0` gate was the chunked cores' critical path
+    # and the slice's own start/K-count decides what it consumes. An
+    # `in_beat_active ? word : 0` gate would be the chunked cores' critical path
     # (state decode + 16-bit beat compare + a 64-bit mux fanned out to every
     # slice pin). Only the static "which boundary tile" select remains, which
     # constant-folds to wiring.
@@ -778,14 +726,13 @@ def _generate_general_synth_verilog(m, k, n, module_name="gemm_grid_wrapper", k_
     #   op[2] shadow_swap (1-cycle pulse): fired grid-wide the cycle compute
     #     completes (entry into emit_phase), snapshotting every tile's final
     #     accumulators into its shadow bank and clearing the accumulators so
-    #     the array is free for the next operation. pe_reset no longer does
-    #     this job (it is tied low on every slice).
+    #     the array is free for the next operation. pe_reset is tied low on
+    #     every slice.
     # Legacy free-run behaviour is op tied to 3'b000. All tiles finish
     # together, so column tiles of one tile-row concatenate as pure wiring;
     # the wrapper holds every tile-row and releases them one at a time, in
     # row-major order, for their 8-row bursts. No parking storage and no
-    # delay pyramid (the old alignment shift-lines cost sum-of-delays x 129
-    # FFs — ~6.2k on a 2x2 grid, ~29k on 4x2).
+    # delay pyramid (alignment shift-lines would cost sum-of-delays x 129 FFs).
     op0_decl = []
     op1_decl = []
     for r in range(grid_rows):
@@ -804,9 +751,7 @@ def _generate_general_synth_verilog(m, k, n, module_name="gemm_grid_wrapper", k_
     # Stage 2 (shared with every other emitter -- see _stage2_function): the
     # chunked path's slice output IS the full K contraction (single
     # partition, one term), so each lane's stage 2 call sums exactly one
-    # partial. Was: a raw 16-bit c_data concat, with bias injected upstream
-    # via the (now-removed) preload mux; now: the drain applies stage 2 per
-    # lane, narrowing to out_width and adding the bias from the compile-time
+    # partial. The drain applies stage 2 per lane, narrowing to out_width and adding the bias from the compile-time
     # bias_rom (or a literal 0 when has_bias is False -- folds the add away).
     if _fold_n_bias:
         # Emit-side group (out_grp): advanced only when the emitting frame
@@ -887,7 +832,7 @@ def _generate_general_synth_verilog(m, k, n, module_name="gemm_grid_wrapper", k_
     # pack_b_chunk feed order (see gemm_ip/weights.py). When present, drop the
     # external b_cols port and source B from an internal ROM: one beat per presented
     # input cycle. beat_ctr/rom_base mirror in_valid exactly as the external b_cols
-    # port did (the TB free-runs one beat/clock while in_valid is high), so
+    # port does (the TB free-runs one beat/clock while in_valid is high), so
     # timing/systolic feed are byte-identical to the streamed path. Bias stays
     # external.
     ws = weight_rom is not None
@@ -941,7 +886,7 @@ module {module_name}(
 {_bias_grp_decl}
 {"    reg [15:0] out_grp;" if _fold_n_bias else ""}
 {_zp_col_decl}{_zp_row_decl}{row_zp_corr_decl}
-    // Continuous multi-frame bookkeeping (rev-3 overlapped frames).
+    // Continuous multi-frame bookkeeping (overlapped frames).
     // frames_fed counts frames whose first beat has been taken; frames_emitted
     // counts frames whose LOGICAL_OUT_ROWS rows have been taken. done_pending[s] tracks the
     // committed-wave done pulses per slice; the head (oldest un-emitted)
@@ -1021,7 +966,7 @@ module {module_name}(
         else if (en && in_beat_active) frame_open <= !frame_last_beat;
     end
 
-    // Rev-3: done_mat_mul is a per-committed-wave 1-cycle pulse per slice.
+    // done_mat_mul is a per-committed-wave 1-cycle pulse per slice.
     // done_pending[s] counts the ones not yet emitted; row_done[r] says every slice
     // of tile-row r has a done past frames_emitted, so each tile-row is released
     // as soon as ITS wave is complete (not when all rows are). Emission is
@@ -1147,10 +1092,9 @@ def generate_synth_verilog(m, k, n, module_name="gemm_grid_wrapper", feed_mode="
                            m_passes=1, logical_m=None, logical_n=None, a_replay_n_passes=None):
     """Public entry point: k_spatial=1 (K-in-time) branch of the unified
     ``_generate_general_synth_verilog``. See that function's docstring for
-    the unification contract. Thin wrapper -- signature unchanged (m_passes/
-    logical_m/logical_n are new, additive, default-1/None-preserving
-    parameters for sub-phase 2b's combined-fold dispatch) so callers (and the
-    golden generator) keep working verbatim.
+    the unification contract. Thin wrapper (m_passes/
+    logical_m/logical_n are default-1/None-preserving
+    parameters for the combined-fold dispatch).
     """
     return _generate_general_synth_verilog(
         m, k, n, module_name, k_spatial=1, feed_mode=feed_mode, debug=debug,
@@ -1161,10 +1105,6 @@ def generate_synth_verilog(m, k, n, module_name="gemm_grid_wrapper", feed_mode="
         m_passes=m_passes, logical_m=logical_m, logical_n=logical_n,
         a_replay_n_passes=a_replay_n_passes,
     )
-
-
-def generate_grid_verilog(m, k, n, module_name="gemm_grid_wrapper", feed_mode="chained", debug=False):
-    return generate_synth_verilog(m, k, n, module_name, feed_mode, debug)
 
 
 def _split_module(text, name):
@@ -1196,16 +1136,15 @@ def generate_combined_core_verilog(m, k, n, module_name="gemm_grid_wrapper", out
 
     Structural synth wrapper with tensor_slice_int8_atlas black-box slices. Used
     both for local simulation (iverilog) and by Catapult HLS / SCVerify /
-    downstream synthesis (Design Compiler) -- one source of truth, no
-    behavioral/synth branch split.
+    downstream synthesis (Design Compiler) -- one source of truth.
 
-    ``bias_codes`` (or None -- the add folds away, decision 4) is baked as
+    ``bias_codes`` (or None -- the add folds away) is baked as
     ONE compile-time bias ROM hoisted above the single module, exactly like
     the weight ROM.
 
     ``out_bits`` is accepted as a legacy alias for ``out_width`` (some callers
     still pass it); ``out_width`` wins when both are given. Defaults to 8
-    (today's legacy int8-lane default) when neither is given.
+    (int8-lane default) when neither is given.
 
     Symmetric-only quantization scope: nonzero ``a_zero_point``/
     ``b_zero_point`` (or ``*_correct``) raise here via
@@ -1295,14 +1234,13 @@ def _general_synth_kspatial_branch(m, k, n, module_name="gemm_grid_wrapper", k_s
     ``_generate_general_synth_verilog``). Callers never call this directly;
     ``k_spatial == 1`` is dispatched to the other branch by the caller.
 
-    Tensor-slice outputs (and therefore the K-chunk partials) are 32-bit, as in
-    the current architecture. Stage 2 (shared with every other emitter) sums the
+    Tensor-slice outputs (and therefore the K-chunk partials) are 32-bit.
+    Stage 2 (shared with every other emitter) sums the
     partials in 32-bit wrapping arithmetic, adds the bias, and rounds/wraps to
     out_width -- no saturation anywhere.
 
     The structural body instantiates multiple tensor-slice grids and exposes the
-    intended partition/control topology. Functional RTL simulation for this
-    experimental mode is provided by the combined core's behavioral branch.
+    intended partition/control topology. Functional simulation uses the same structural wrapper with the slice model.
     """
     has_bias = bias_codes is not None
     bias_rom_block = _bias_rom_block(bias_codes, bias_rom_name) if (has_bias and emit_bias_rom) else ""
@@ -1314,9 +1252,9 @@ def _general_synth_kspatial_branch(m, k, n, module_name="gemm_grid_wrapper", k_s
 
     # Passes over K: ``k_spatial`` partitions cover K_CHUNKS chunks in
     # ``passes = ceil(K_CHUNKS/k_spatial)`` passes; pass q, beat t carries
-    # chunk ``q*k_spatial + p`` on partition p. ``passes == 1`` is today's
-    # full-K endpoint (k_spatial == k_chunks) and reproduces its Verilog
-    # byte-for-byte -- the pass counter is otherwise unused at that endpoint.
+    # chunk ``q*k_spatial + p`` on partition p. ``passes == 1`` is the
+    # full-K endpoint (k_spatial == k_chunks), where the pass counter is
+    # otherwise unused.
     k_chunks = (k + 7) // 8
     passes = -(-k_chunks // k_spatial)
     full_k_spatial = passes == 1
@@ -1361,8 +1299,8 @@ def _general_synth_kspatial_branch(m, k, n, module_name="gemm_grid_wrapper", k_s
     decls = []
     insts = []
     if full_k_spatial:
-        # ── passes == 1 (k_spatial == k_chunks): today's full-K endpoint. ──
-        # Kept byte-identical to the pre-fold-K generator: partition p always
+        # ── passes == 1 (k_spatial == k_chunks): the full-K endpoint. ──
+        # Partition p always
         # carries chunk p (there is only one pass), so every k_mask is
         # a Python-computed literal, not a runtime expression.
         partitions = _k_spatial_partitions(k, k_spatial)
@@ -1415,7 +1353,7 @@ def _general_synth_kspatial_branch(m, k, n, module_name="gemm_grid_wrapper", k_s
         # ── passes > 1: general pass-sequenced K-spatial fold. ──
         # All k_spatial partitions are active every pass; partition p carries
         # chunk `chunk_idx*k_spatial + p` (chunk_idx is the pass counter,
-        # renamed from the old placeholder's per-chunk index -- see the
+        # see the
         # S_WAIT case below). Chunks beyond K_CHUNKS (padding to fill the
         # last pass) are fully masked so every partition runs every pass.
         tail_chunk = k_chunks - 1
@@ -1476,8 +1414,8 @@ def _general_synth_kspatial_branch(m, k, n, module_name="gemm_grid_wrapper", k_s
     # Per-partition systolic chain: each K-spatial partition p is its own
     # grid_rows x grid_cols grid (A flows left->right, B flows top->bottom
     # within the partition; the k_spatial partials are reduced OUTSIDE the
-    # grids by the Sum_p row_mux below -- no chain crosses partitions). Mirrors
-    # the chunked emitter's a_chain/b_chain wiring, replicated per partition.
+    # grids by the Sum_p row_mux below -- no chain crosses partitions). Same
+    # a_chain/b_chain wiring as the chunked emitter, instantiated per partition.
     # Boundary column (c==0) and row (r==0) chain inputs are zero; interior
     # tiles are fed only through the chain (their a_data/b_data are 0).
     for p in range(k_spatial):
@@ -1512,8 +1450,9 @@ def _general_synth_kspatial_branch(m, k, n, module_name="gemm_grid_wrapper", k_s
                          for p in range(k_spatial)]
                 _bias_const = None
                 if _fold_n_bias:
-                    # Frozen per-frame group (see _fold_n_bias_group_decl),
-                    # not the live counter -- it may already have advanced.
+                    # The emitted frame's fold-N bias group is tracked by the
+                    # pop-advanced out_grp, because the live feed counter runs
+                    # ahead of the emitted frame under overlapped frames.
                     _bias_e = f"{_bias_lane(bias_rom_name, f'out_grp * {n} + {c * 8 + lane}')}"
                 elif has_bias:
                     _bias_const = int(bias_codes[c * 8 + lane]) if c * 8 + lane < len(bias_codes) else 0
@@ -1597,7 +1536,7 @@ module {module_name}(
     reg [{c_width-1}:0] row_mux;
 {_bias_grp_decl}
 {"    reg [15:0] out_grp;" if _fold_n_bias else ""}
-    // Continuous multi-frame bookkeeping (rev-3 overlapped frames); same
+    // Continuous multi-frame bookkeeping (overlapped frames); same
     // contract as the chunked emitter: frames_fed counts frames whose first beat was taken,
     // frames_emitted counts drained frames, and the head (oldest un-emitted)
     // frame's wave is complete when every slice has counted a done past
@@ -1671,7 +1610,7 @@ module {module_name}(
         else if (en && in_beat_active) frame_open <= !frame_last_beat;
     end
 
-    // Rev-3: done_mat_mul is a per-committed-wave 1-cycle pulse per slice.
+    // done_mat_mul is a per-committed-wave 1-cycle pulse per slice.
     // done_pending[s] counts the unemitted ones; row_done[r] releases each tile-row as soon
     // as its own slices complete the head frame (not when all rows finish),
     // so emission is independent of the feed FSM and frames overlap.
@@ -1791,12 +1730,12 @@ def _general_synth_combined_fold(m, k, n, module_name="gemm_grid_wrapper", k_spa
                                  s1=0, s2=0, out_width=16,
                                  weight_rom=None, emit_rom=True,
                                  bias_codes=None, emit_bias_rom=True, bias_rom_name="bias_rom"):
-    """ADDITIVE combined-fold general synth emitter.
+    """Combined-fold general synth emitter.
 
     Used ONLY when 2+ of (m_passes, k time-passes, n_passes) fold -- see the
-    dispatch in ``_generate_general_synth_verilog``. The verified single-axis
+    dispatch in ``_generate_general_synth_verilog``. The single-axis
     branches (``k_spatial == 1`` body above and ``_general_synth_kspatial_branch``)
-    are left byte-identical; this is a NEW, separate structural body modeled on
+    are separate; this structural body is modeled on
     ``_general_synth_kspatial_branch`` (k_spatial copies of a core_m x core_n
     flowing grid + external K-space reduction), generalized with an internal
     sequential m_group/n_group/k_pass wrapper FSM.
@@ -1807,14 +1746,13 @@ def _general_synth_combined_fold(m, k, n, module_name="gemm_grid_wrapper", k_spa
     when a caller leaves an axis unfolded) and only matter for the ragged
     final group's row/column validity masks.
 
-    Per the confirmed contract and the csim-verified simplification: weight
-    and bias ROM contents depend ONLY on ``(k_pass, n_group)``, never on
+    Weight and bias ROM contents depend ONLY on ``(k_pass, n_group)``, never on
     ``m_group`` -- ``m_group`` (``mg``) purely gates which logical A-rows are
     fed/captured. Groups are decoded from a single ``frame`` counter,
     mg-major/ng-minor (``mg = frame // n_passes``, ``ng = frame % n_passes``),
     matching the existing csim/package.py merged-frame driver exactly, and run
-    STRICTLY SEQUENTIALLY (drain group g fully before computing g+1) -- no
-    ping-pong banks, no overlap (Step 3).
+    as consecutive frames through the overlapped feed/emit model in the body --
+    no ping-pong banks.
 
     No preload: weights are either streamed (``b_cols`` beats) or baked into
     ``weight_rom`` (weight-stationary).
@@ -1824,13 +1762,13 @@ def _general_synth_combined_fold(m, k, n, module_name="gemm_grid_wrapper", k_spa
     grid_rows = (m + 7) // 8
     grid_cols = (n + 7) // 8
     # a_loc/b_loc are 5-bit ports (0..31): hard-error rather than silently
-    # truncate a spatial factor the owner has not extended the port for yet.
+    # truncate a spatial factor the 5-bit port cannot represent.
     if grid_rows > 32 or grid_cols > 32:
         raise ValueError(
             f"{module_name}: combined-fold grid is {grid_rows}x{grid_cols} slices "
             f"(m_spatial={grid_rows}, n_spatial={grid_cols}); a_loc/b_loc are 5-bit "
             "ports capping m_spatial/n_spatial at 32. Reduce the fold so the core grid "
-            "fits, or ask the tensor_slice_int8_atlas owner to widen a_loc/b_loc."
+            "fits, or widen the a_loc/b_loc ports of tensor_slice_int8_atlas."
         )
 
     has_bias = bias_codes is not None
@@ -1864,9 +1802,8 @@ def _general_synth_combined_fold(m, k, n, module_name="gemm_grid_wrapper", k_spa
         # branch already implements the combined chunk-major/ng-minor layout
         # (addr = (k_pass*n_passes + ng)*n + beat) with the registered address
         # VTR's parmys needs -- driven by in_valid/beat_ctr/pass_ctr/grp_ctr,
-        # exactly like the proven single-axis weight-stationary path. This
-        # replaces the old hand-rolled rom_addr that had to be kept in lockstep
-        # with the FSM (and was off by a cycle under the overlapped feed).
+        # exactly like the single-axis weight-stationary path. No separate
+        # hand-rolled rom_addr needs to be kept in lockstep with the FSM.
         rom_beats = int(passes) * int(n_passes) * n
         if weight_rom is not None and len(weight_rom) != rom_beats:
             raise ValueError(
@@ -1939,8 +1876,8 @@ def _general_synth_combined_fold(m, k, n, module_name="gemm_grid_wrapper", k_spa
     # Per-partition systolic chain: each K-spatial partition p is its own
     # grid_rows x grid_cols grid (A flows left->right, B flows top->bottom
     # within the partition; the k_spatial partials are reduced OUTSIDE the
-    # grids by the Sum_p row_mux below -- no chain crosses partitions). Mirrors
-    # the chunked emitter's a_chain/b_chain wiring, replicated per partition.
+    # grids by the Sum_p row_mux below -- no chain crosses partitions). Same
+    # a_chain/b_chain wiring as the chunked emitter, instantiated per partition.
     # Boundary column (c==0) and row (r==0) chain inputs are zero; interior
     # tiles are fed only through the chain (their a_data/b_data are 0).
     for p in range(k_spatial):
@@ -2001,9 +1938,9 @@ def _general_synth_combined_fold(m, k, n, module_name="gemm_grid_wrapper", k_spa
     # exactly, but computed ONE STEP AHEAD at each FSM transition (using the
     # NEXT chunk_idx/ng/beat_count the transition is about to commit to), the
     # same "held value already equals this cycle's address" trick
-    # ``_weight_rom_block`` uses -- so it lands on the same value the old
-    # combinational expression had, cycle for cycle.
-    emit_rom_addr = False  # ROM addressing now lives inside _weight_rom_block
+    # ``_weight_rom_block`` uses -- so it lands on the same value a
+    # combinational expression would, cycle for cycle.
+    emit_rom_addr = False  # ROM addressing lives inside _weight_rom_block
     rom_addr_decl = ""
     rom_addr_reset = ""
     rom_addr_idle = ""
@@ -2051,7 +1988,7 @@ def _general_synth_combined_fold(m, k, n, module_name="gemm_grid_wrapper", k_spa
 
     return f"""\
 // Auto-generated by rtl.py
-// ADDITIVE combined-fold structural tensor-slice synth wrapper (2b)
+// Combined-fold structural tensor-slice synth wrapper
 // Per-group core: M={m}, K={k}, N={n}  |  Grid: {grid_rows}x{grid_cols} slices, K_SPATIAL={k_spatial}
 // Groups: M_PASSES={m_passes} x N_PASSES={n_passes} (mg-major, ng-minor), LOGICAL_M={logical_m}, LOGICAL_N={logical_n}
 // WARNING: K-spatial partial outputs are INT32; correctness requires every partition partial sum to fit INT32.
@@ -2161,7 +2098,7 @@ module {module_name}(
         else if (en && in_beat_active) frame_open <= !frame_last_beat;
     end
 
-    // Rev-3: done_mat_mul is a per-committed-wave 1-cycle pulse per slice.
+    // done_mat_mul is a per-committed-wave 1-cycle pulse per slice.
     // done_pending[s] counts the unemitted ones; row_done[r] says every slice of
     // tile-row r (across every K-spatial partition) has a done past
     // frames_emitted, so each tile-row is released as soon as ITS wave is
@@ -2321,11 +2258,9 @@ def generate_k_spatial_synth_verilog(m, k, n, module_name="gemm_grid_wrapper", k
                                      m_passes=1, logical_m=None, logical_n=None):
     """Public entry point: k_spatial>1 (K-in-space) branch of the unified
     ``_generate_general_synth_verilog`` -- k_spatial==1 delegates to the
-    other branch (byte-identical to plain ``generate_synth_verilog``). Thin
-    wrapper -- signature unchanged (m_passes/logical_m/logical_n are new,
-    additive, default-1/None-preserving parameters for sub-phase 2b's
-    combined-fold dispatch) so callers (and the golden generator) keep
-    working verbatim.
+    other branch (same output as plain ``generate_synth_verilog``). Thin
+    wrapper (m_passes/logical_m/logical_n are default-1/None-preserving
+    parameters for the combined-fold dispatch).
     """
     return _generate_general_synth_verilog(
         m, k, n, module_name, k_spatial=k_spatial,
@@ -2384,8 +2319,7 @@ if __name__ == "__main__":
                         help="Emit Verilog $display debug traces")
     args = parser.parse_args()
 
-    # Single-branch RTL: --output (or --synth-output) always gets the
-    # structural wrapper. The former --sim-output behavioral option is gone.
+    # --output (or --synth-output) always gets the structural wrapper.
     out_path = args.synth_output or args.output
     content = generate_synth_verilog(args.m, args.k, args.n, args.name, debug=args.debug)
     Path(out_path).write_text(content)

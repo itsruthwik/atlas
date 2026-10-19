@@ -75,9 +75,3 @@ def load_target_package(target="generic", tool=None):
     """Import and return the package-generation module for (*target*, *tool*)."""
     impl, _tool = _resolve_impl(target, tool)
     return importlib.import_module(f"targets.{impl}.package")
-
-
-def load_catapult_rtl_generator():
-    """Import generate_grid_verilog from targets/tensor_slice/rtl.py."""
-    from targets.tensor_slice.rtl import generate_grid_verilog
-    return generate_grid_verilog

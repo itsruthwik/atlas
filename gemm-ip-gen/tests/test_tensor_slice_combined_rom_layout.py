@@ -1,7 +1,7 @@
 """The combined-fold weight ROM must use the narrow word (64*k_spatial bits) at
 every k_spatial. At k_spatial == 1 the single-axis builder falls back to the
 chunked wide word, which puts column t in tile t // 8: the combined-fold core and
-its C twin read only the low 64 bits, so every column past the first tile used to
+its C twin read only the low 64 bits, so every column past the first tile would
 come out as zero weights."""
 import numpy as np
 import pytest

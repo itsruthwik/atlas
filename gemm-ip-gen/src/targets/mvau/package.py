@@ -1,13 +1,13 @@
 """mvau package assembly: emit a Vitis-HLS RTL-blackbox GEMM IP package.
 
-Generalizes a cosim-validated single-tile spike. Per package ``<name>``:
+Per package ``<name>``:
 
     <name>_core.v      shim (FINN mvu_vvu_axi wrapped) -- module name == c_function_name
     <name>_core.cpp    the C twin (blackbox behavioral model, csim)
     <name>_top.cpp     the DUT: feed -> blackbox -> drain, in a HLS dataflow region
     <name>.json        blackbox descriptor (FIFO ports, CE, the 5 ap_ctrl_chain_protocol_* keys)
     <name>_tb.cpp      self-checking testbench
-    <name>_gemm_ip.h   hls4ml-facing adapter (minimal for now)
+    <name>_gemm_ip.h   declaration header for the node's public function
     run_vitis.tcl      csim + csynth + cosim
     rtl_static/*.sv    vendored FINN cores (copied in)
 """
@@ -129,7 +129,7 @@ def _dataflow_top(name, plan):
     One external activation row in, one external result row out -- per vector.
 
     All K-padding (zero-fill to k_pad, the SF-way SIMD fan-out) and N-padding
-    (N-tile stitching, dropping the pad tail columns) now happen INSIDE
+    (N-tile stitching, dropping the pad tail columns) happen INSIDE
     ``{name}_core``'s RTL wrapper (and its C twin, ``golden.py``): the boundary
     this top sees is already ``K*activation_width`` in / ``N*out_width`` out,
     matching hls4ml's own unpadded TDATA widths exactly. So this top does no
@@ -288,7 +288,7 @@ def _gemm_ip_header(name, plan, two_operand=False):
     hls4ml calls it directly from its top dataflow region (with its own pack/unpack
     processes converting its array streams to these packed beats), so there is no
     HLS-side wrapper, no nested dataflow region and no per-id dispatch. The shim
-    does ALL K/N padding, the SF fan-out, the B loader gearbox (two-operand), the
+    does ALL K/N padding, the SF fan-out, the B-beat hold/zero-pad stage (two-operand), the
     NF-beat stitching, bias and requant internally, so the ports are exactly
     hls4ml's own row widths."""
     fn = public_fn(name)
@@ -332,7 +332,7 @@ def _kt_dataflow_top(name, plan):
 
     All K-padding (zero-fill to the grid's total k_pad, the per-tile SF_tile-way SIMD
     fan-out), the K-tile partial-sum, bias bake, and N-padding (N-tile stitching,
-    dropping the pad tail columns) now happen INSIDE ``{name}_core``'s RTL wrapper
+    dropping the pad tail columns) happen INSIDE ``{name}_core``'s RTL wrapper
     (and its C twin, ``golden.py``): the boundary this top sees is already
     ``K*activation_width`` in / ``N*out_width`` out, matching hls4ml's own unpadded
     TDATA widths exactly -- the K-tiling counterpart of ``_dataflow_top``."""
@@ -386,7 +386,7 @@ static void drain_c(hls::stream<ap_uint<{PB}> >& in, hls::stream<ap_uint<{PB}> >
 def _2op_dataflow_top(name, plan):
     """DUT for the two-operand blackbox: a straight passthrough into the blackbox. The shim's boundary is already hls4ml's own raw beat widths
     (one K-row of A, one B row/column, one N-row of C per beat -- see
-    ``rtl.two_operand_ports``), and the wide-to-narrow loader gearbox, K-padding and
+    ``rtl.two_operand_ports``), and the B-beat hold/zero-pad stage, K-padding and
     NF-beat stitching all live inside the RTL, so this top does no repacking of its
     own -- it is only the dataflow region Vitis needs to drop the RTL blackbox into."""
     t = plan["tile"]
@@ -448,7 +448,7 @@ def _2op_blackbox_json(name, plan, resources=None):
     m = plan["num_input_vectors"]
     mode = plan.get("mode", 0)
     # loader beats per node: one whole B row (mode 0) / column (mode 1) per cycle,
-    # no narrow sub-beat gearbox (see generate_two_operand_shim / dynamic_load_2op.sv)
+    # (see generate_two_operand_shim / dynamic_load_2op.sv)
     load_beats = plan["k_pad"] if mode == 0 else plan["n"]
     fn = public_fn(name)
     res = resources or {"dsp": t["dsp_estimate"], "bram18": 0}
@@ -511,8 +511,8 @@ def generate_two_operand_pkg(shape, name, output_dir, **cfg):
     kt = plan.get("k_tiles", 1)
     nt = plan["n_tiles"]
     if nt > 1 or kt > 1:
-        # 2-op dropped N/K-tiling entirely (untested/unused in practice -- see the
-        # plan's "Cleanup" section); a config that still asks for it is a bug upstream.
+        # The two-operand core is a single tile; a config that still asks for
+        # N/K-tiling is a bug upstream.
         raise NotImplementedError(
             f"mvau two-operand IP '{name}': n_tiles/k_tiles>1 is not supported (2-op "
             f"only ever folds within one MVU tile). Got n_tiles={nt} k_tiles={kt}.")
@@ -546,7 +546,7 @@ def generate_two_operand_pkg(shape, name, output_dir, **cfg):
 
 def _synth_weights(n, k, ww, seed=42):
     """Deterministic in-range B ([K][N]) when no real weights are supplied (unit
-    tests / standalone). Same small [-3, 3]-ish spread the old streamed TB used, so
+    tests / standalone). Small [-3, 3]-ish spread, so
     the self-check stays representative; narrow-safe (never the most-negative code)."""
     wrange = (1 << (ww - 1)) - 1
     wmod = min(7, 2 * wrange + 1)
@@ -659,9 +659,8 @@ def generate_mvau_pkg(shape, name, output_dir, **cfg):
 
     # has_bias is the single gate. Pre-has_bias manifests (the field absent from
     # cfg entirely) fall back to "does the given bias look real" -- not a hardcoded
-    # True -- so an old caller that never supplied a bias keeps its old "no bias"
-    # behavior instead of newly raising (see status.md, has_bias-from-tensor). The
-    # bias is now baked into the RTL requant stage (bias ROM) and its C twin, not
+    # True -- so a caller that never supplied a bias gets "no bias" rather than
+    # raising. The bias is baked into the RTL requant stage (bias ROM) and its C twin, not
     # the downstream drain -- computed here so both get the same codes.
     _bias = cfg.get("bias")
     _has_bias_default = _bias is not None and any(_bias)
@@ -736,7 +735,7 @@ def gen_combined_header(items):
     """The whole-model header hls4ml includes when GEMM_IP_HEADER is set: just the
     per-node declaration headers. Each node's public function is ``gemm_stream_<name>``
     (see ``public_fn``), which hls4ml calls by name from its top dataflow region, so
-    there is no per-id template dispatch any more -- a blackbox is a concrete function
+    there is no per-id template dispatch -- a blackbox is a concrete function
     and could not be reached through one anyway."""
     def _nm(it):
         return it.get("emit_name") or it["name"]
@@ -771,9 +770,8 @@ def _resolve_manifest_plan(it):
 
 
 def _reuse_factor_warnings(plan):
-    """hls4ml's ReuseFactor-legalization warning text (see run_atlas_flow.py's
-    ``_snap_reuse_factor`` for the v-generic target); ``resolve_fold`` already renders
-    the warning strings (with the layer name baked in via the ``name`` config key)."""
+    """Reuse-factor legalization warnings produced by ``resolve_fold`` (the layer
+    name is baked into each message via the ``name`` config key)."""
     return plan.get("fold_warnings", [])
 
 
@@ -857,7 +855,7 @@ def run_vitis_smoke(package=None, cases=None, keep=False):
     Returns a process-style code: 0 = all pass, 1 = a failure, 2 = ``vitis-run`` not found
     (skipped). With *package* given, run that package dir. Otherwise build the built-in smoke
     set (*cases*, or a default covering the single-tile, K-tiled and N-tiled paths) into a
-    temp dir under ``temp_space/`` and run each. A package passes iff its self-checking TB
+    temporary directory and run each. A package passes iff its self-checking TB
     reports ``MVAU_PKG PASS`` and cosim finishes ``PASS``."""
     import shutil
     import subprocess
@@ -897,9 +895,7 @@ def run_vitis_smoke(package=None, cases=None, keep=False):
          "weights_in_core": True},                                           # baked combined N+K grid
     ]
     smoke = cases or default
-    root = _Path(__file__).resolve().parents[3] / "temp_space" / "mvau_rtl_smoke"
-    root.mkdir(parents=True, exist_ok=True)   # repo-local scratch only (never /tmp)
-    outdir = _Path(tempfile.mkdtemp(dir=str(root)))
+    outdir = _Path(tempfile.mkdtemp(prefix="mvau_rtl_smoke_"))
     rc = 0
     try:
         for i, c in enumerate(smoke):

@@ -5,7 +5,7 @@ resident tile, preload another tile concurrently, switch tiles safely, and inter
 The normative micro-architecture specification remains [architecture.md](architecture.md).
 
 > **Hardened block, not parameterizable soft IP.** `cmvu_mode1` is a fixed-function block
-> specified, validated, and taken to GDS at the V1 defaults (`k=4, n=8`, int8 inputs/weights,
+> specified and validated at the V1 defaults (`k=4, n=8`, int8 inputs/weights,
 > int32 output lanes, `L=6`,
 > 8 resident weight tiles). Every runtime-configurable aspect — operand signedness, requant
 > shift, effective output width, tile selection, framing, per-lane bias — is exposed as a **port**. Do not
@@ -128,7 +128,6 @@ For a standalone `4×8` tile with no temporal-K folding:
 4. When the block is not part of a sum-cascade chain, set `CASCADE_EN=0` and leave `cascade_in`
    **dangling** — do not tie it to `0`/`1`. A chain tail's `cascade_out` is likewise left dangling.
 5. Assert `valid=1`, `acc_first=1`, and `acc_last=1` for the input.
-   (`mode`/`start` ports removed 2026-09-17.)
 6. Sample `y_out` only when `y_valid=1`. With all default register banks present, this is six cycles after
    the corresponding valid input.
 
@@ -157,7 +156,7 @@ folding the rounding constant `1 << (shift_amt-1)` into `bias_in` before it reac
 scale), so both hls4ml `RND` and `TRN` output modes are served by this one requant path.
 
 `out_w` encodes `W-1` (0..31), uniformly across all lanes: `out_w=31` gives the full int32 result,
-`out_w=7` gives the old int8 result in the low byte (high bits sign-extended). The effective result is not
+`out_w=7` gives the int8 result in the low byte (high bits sign-extended). The effective result is not
 saturated. Because the high `16-W` bits are just the sign fill, an integrator that needs only `W` bits may
 leave those high `y_out` bits unconnected. `cascade_out` remains full int32 and is not requantized.
 

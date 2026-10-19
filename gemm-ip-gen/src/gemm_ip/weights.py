@@ -1,11 +1,11 @@
-"""Weight-stationary (const-weight) ROM construction.
+"""Weight-stationary (const-weight) ROM construction for the tensor_slice target.
 
-The weight-stationary GEMM IP variant bakes the constant weights into an internal
-ROM in the RTL wrapper (no external weight port) and streams one weight beat per
-cycle into the tensor slice — exactly as the external ``b_cols`` port does today.
+The weight-stationary tensor_slice variant bakes the constant weights into an
+internal ROM in the RTL wrapper (no external weight port) and streams one weight
+beat per cycle into the tensor slice — exactly as the external ``b_cols`` port does.
 
-hls4ml emits the weights as a raw fixed-point integer ``.dat``
-(``hls4ml/writer/gemm_ip_weights.py``), column-major ``[gemm_n][gemm_k]`` by default
+hls4ml's GEMM-IP weight writer emits the weights as a raw fixed-point integer
+``.dat``, column-major ``[gemm_n][gemm_k]`` by default
 or row-major ``[gemm_k][gemm_n]`` under ``SecondOperandRowMajor``; the manifest's
 ``weight_layout`` says which. The file is read as written; a target that does not
 consume that layout (``Target.weight_layouts``) is refused by the CLI, not adapted.
@@ -76,16 +76,16 @@ def build_weight_rom_k_spatial(B, m, n, k, k_spatial):
     ``max(M, N)``-beat sweep, but only the first ``N`` beats of each pass carry a
     real column (beat ``t >= N`` is a wasted repeat), so the ROM holds only
     ``passes*N`` entries of ``64*k_spatial`` bits; the wrapper zero-fills beats
-    ``t >= N`` at read time. ``k_spatial == 1`` is today's chunked endpoint
-    (``build_weight_rom``); ``k_spatial == k_chunks`` (one pass) is today's
-    full-K endpoint (``build_weight_rom_full_k``). Widening the word rather
+    ``t >= N`` at read time. ``k_spatial == 1`` is the chunked endpoint
+    (``build_weight_rom``); ``k_spatial == k_chunks`` (one pass) is the
+    full-K endpoint. Widening the word rather
     than adding beats per chunk is deliberate: serialising the baked weights
     would cost the very latency K-spatial folding exists to avoid.
 
     Uses the NARROW packer (partition p at bits ``[p*64, p*64+64)``, no grid
     tile offset) because the K-spatial wrapper RTL re-inserts the tile offset
     by beat index — see the ``a_bits``/``b_bits`` derivation in
-    ``catapult.gen_public_header``. Same packer the verified testbench
+    ``targets.tensor_slice.package.gen_public_header``. Same packer the verified testbench
     stimulus uses, so the baked ROM matches the beats the external ``b_cols``
     port would have received.
 
@@ -133,11 +133,9 @@ def build_weight_rom_combined_fold(B_full, m, core_n, k, k_spatial, n_passes):
     ``[K, n_passes*core_n]`` (real columns first, zero-padded tail), same
     convention as :func:`build_weight_rom_fold_n`.
 
-    Per the confirmed contract and the csim-verified simplification, weight
-    contents depend only on ``(k_pass, n_group)`` -- never ``m_group`` -- so
-    this builder
-    covers every ``m_group`` in a combined M+K+N fold by construction (the
-    emitter replays the same ROM for every ``mg``).
+    Weight contents depend only on ``(k_pass, n_group)`` -- never ``m_group`` --
+    so this builder covers every ``m_group`` in a combined M+K+N fold by
+    construction (the emitter replays the same ROM for every ``mg``).
 
     Reuses :func:`build_weight_rom_k_spatial` per N-group exactly like
     :func:`build_weight_rom_fold_n` (so each group's packing/layout/tail
@@ -171,15 +169,3 @@ def build_weight_rom_combined_fold(B_full, m, core_n, k, k_spatial, n_passes):
             src = chunk_idx * core_n
             rom[dst:dst + core_n] = sub[src:src + core_n]
     return rom
-
-
-def build_weight_rom_full_k(B, m, n, k):
-    """Today's full-K endpoint of :func:`build_weight_rom_k_spatial` (one pass)."""
-    k_chunks = (k + 7) // 8
-    return build_weight_rom_k_spatial(B, m, n, k, k_chunks)
-
-
-def weight_rom_from_dat(path, m, n, k, k_spatial=1, layout="column_major"):
-    """Convenience: load a ``.dat`` and build the ROM beats in one call."""
-    B = load_weight_dat(path, n, k, layout)
-    return build_weight_rom_k_spatial(B, m, n, k, k_spatial)

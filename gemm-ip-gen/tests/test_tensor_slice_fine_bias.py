@@ -48,7 +48,7 @@ def test_fine_bias_codes_are_exact(tmp_path, output_precision, s2, rnd):
     if not rnd and s2 > 0:
         expected = [c - (1 << (s2 - 1)) for c in expected]   # TRN folds the half out
     assert codes == expected
-    assert codes != bias_acc_codes(FINE_BIAS, 12, 8, True) or not rnd  # not today's nearest
+    assert codes != bias_acc_codes(FINE_BIAS, 12, 8, True) or not rnd  # not the nearest-rounded codes
 
     out_width = 10 if s2 else 16
     rng = np.random.default_rng(7)

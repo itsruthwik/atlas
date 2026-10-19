@@ -1,13 +1,14 @@
-// Final architecture (v3) recreation of the tensor_slice_int8_atlas hardblock.
-// Spec: ts-rtl-work/tracker/tensor-slice-int8-final-architecture.md
+// tensor_slice_int8_atlas: 8x8 int8 systolic tensor-slice hard block.
 //
-// Reused: 8x8 grid, a shifts east, b shifts south, signed int8 multiply,
-// 32-bit accumulators, pe_reset clears.
-// New: A row / B column staged per boundary tile, serial shift into the grid
-// edge (first byte bypassed from the pin on the load cycle), chain taps taken
-// directly from the last column/row register (8-cycle hop), progressive
-// per-row shadow snapshots, combinational readout gated by op[0].
-// Rev-3 (spec §3A): overlapped back-to-back waves. `bc` free-runs on en
+// Features:
+//   - 8x8 grid: a shifts east, b shifts south, signed int8 multiply,
+//     32-bit accumulators, pe_reset clears.
+//   - A row / B column staged per boundary tile, serial shift into the grid
+//     edge (first byte bypassed from the pin on the load cycle).
+//   - Chain taps taken directly from the last column/row register (8-cycle hop).
+//   - Progressive per-row shadow snapshots, combinational readout gated by op[0].
+//
+// Overlapped back-to-back waves: `bc` free-runs on en
 // edges; each start allocates a wave slot (t0, op[2] commit tag) and all
 // load/capture compares key off per-slot age = bc - t0. A committed slot
 // captures cell (i,j) at age loc+i+j+8 (same-edge k7 product) into shadow,
@@ -76,7 +77,7 @@ module tensor_slice_int8_atlas (
     wire [15:0] locb = {11'd0, b_loc} << 3;
     wire [15:0] loc  = loca + locb;
 
-    // Rev-3 can keep at most eight waves in flight. The final wrapper uses
+    // At most eight waves can be in flight. The wrapper uses
     // tile locations that need no more than six concurrent waves at F=8; any
     // additional concurrent wave is a protocol violation.
     localparam integer NSLOT = 8;

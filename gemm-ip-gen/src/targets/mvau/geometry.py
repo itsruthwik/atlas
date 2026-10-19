@@ -2,12 +2,11 @@
 derived from it (accumulator width, stream widths, DSP/latency estimates).
 
 Self-contained (no ``gemm_ip`` imports) so ``rtl.py`` / ``golden.py`` / ``package.py``
-can import it with only the target directory on ``sys.path`` -- mirrors the
-convention of ``targets/tensor_slice/geometry.py``.
+can import it with only the target directory on ``sys.path`` -- same
+convention as ``targets/tensor_slice/geometry.py``.
 
 The compute is FINN's RTL MVU (``mvu_vvu_axi`` + ``mvu_vvu_8sx9_dsp58``, the only
-core this target supports -- see ``finn_space/MVU_space/03_compute_cores.md`` for
-the core's internal structure). A GEMM ``C[M,N] = A[M,K] . B[K,N]`` maps to one MVU
+core this target supports). A GEMM ``C[M,N] = A[M,K] . B[K,N]`` maps to one MVU
 as ``W := B^T`` (MH=N, MW=K), rows of A streamed as activations (numInputVectors =
 M), rows of C collected.
 
@@ -480,10 +479,9 @@ def fold_plan(m, k, n, *, weight_precision=None, input_precision=None,
     sf = sf_full // gk                     # per-tile SF
     # No separate summed-partials width: accu is sized from the full (pre-tiling)
     # k_pad, so k_tiles partial sums -- each individually within accu bits --
-    # never exceed accu bits when added together either (an earlier "K-tiled sum
-    # overflows" review finding was wrong).
+    # never exceed accu bits when added together either.
 
-    # Post-requant per-tile output beat (PE*out_width): the beat the shim now emits
+    # Post-requant per-tile output beat (PE*out_width): the beat the shim emits
     # after the requantize stage, not the raw pre-drain accumulator beat.
     widths = stream_widths(pe, simd, weight_width, act_width, accu, out_width=out_width)
     check_beat_limits(pe, simd, weight_width, act_width, widths["output_ba"],
@@ -560,11 +558,9 @@ _FOLD_PLAN_KEYS = (
 def resolve_plan(shape, **cfg):
     """Resolve the MVU plan for *shape* ``(m, k, n)``.
 
-    On this branch there is no shared mapper: the fold is user-directed (the tiling
-    knobs ``n_tiles``/``k_tiles`` and ReuseFactor come straight from the config) and
-    :func:`fold_plan` derives everything. This is a thin compatibility entry so the
-    emitters (``rtl``/``golden``/``package``) can call one plan resolver; it filters
-    the (possibly package-level) config down to the folding params ``fold_plan`` takes.
+    The fold is user-directed: ``n_tiles``/``k_tiles`` and ReuseFactor come from the
+    config and :func:`fold_plan` derives everything. This entry filters a
+    package-level config down to the parameters ``fold_plan`` accepts.
     """
     m, k, n = int(shape[0]), int(shape[1]), int(shape[2])
     kw = {key: cfg[key] for key in _FOLD_PLAN_KEYS if cfg.get(key) is not None}

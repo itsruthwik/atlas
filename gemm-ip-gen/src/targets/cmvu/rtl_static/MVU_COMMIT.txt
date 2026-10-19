@@ -1,38 +1,4 @@
-Vendored from MVU at commit 678a60a ("Mode-1: 16-bit output lanes with runtime
-effective width (out_w)").
-
-Vendored 2026-09-22. Files:
-  - cmvu_mode1.sv
-  - cmvu_w_mem.sv
-  - cmvu_regbank.sv
-
-These are copied verbatim, unmodified.
-
-Local modifications (not in MVU), 2026-09-23:
-  - cmvu_mode1.sv — BIAS_WIDTH default changed 8 -> 32 (bias_in is now a 32-bit
-    per-lane accumulator-scale value, sign-extended into ACC_WIDTH on acc_first,
-    with the sign-extension made legal when BIAS_WIDTH == ACC_WIDTH); the
-    round-half-up adder and its ACC_WIDTH+1 guard bit were removed from requant,
-    which is now a plain arithmetic (floor/TRN) shift. Rounding, where wanted,
-    is now supplied by the integrator via the bias.
-  - docs/architecture.md and docs/mode_1_user_guide.md — requant and bias
-    sections updated to match (BIAS_WIDTH=32, TRN-only requant, no
-    rounding-mode/saturation ports).
-
-cmvu_mode1.sv, docs/architecture.md and docs/mode_1_user_guide.md are therefore
-no longer verbatim copies of the vendored MVU source; cmvu_w_mem.sv and
-cmvu_regbank.sv are unaffected and remain verbatim.
-
-Local modification (not in MVU), 2026-09-30:
-  - cmvu_mode1.sv — RESULT_WIDTH default changed 16 -> 32, so y_out carries the
-    full 32-bit accumulator per lane and out_w widens to 5 bits. A layer's
-    output no longer has to fit 16 bits. docs/architecture.md and
-    docs/mode_1_user_guide.md updated to match.
-
-Local modification (not in MVU), 2026-10-05:
-  - cmvu_mode1.sv — new B_IN_WIDTH parameter, default max(K, N) * COEF_WIDTH (64 at
-    K=4/N=8, so the 4 x 8 block is unchanged), and b_in is now B_IN_WIDTH bits. b_in
-    carries one row-major tile row (N int8) or one column-major tile column (K int8),
-    so a 16 x 8 block needs 128 bits. The row-major write takes b_in[63:0]. This lets
-    gemm-ip-gen instantiate the 8 x 8 (cmvu_v2) and 16 x 8 (cmvu_v3) blocks; the
-    paired column load stays limited to K*COEF_WIDTH <= 32, i.e. the 4 x 8 block.
+Derived from an upstream MVU RTL (commit 678a60a). cmvu_w_mem.sv and
+cmvu_regbank.sv are unmodified. cmvu_mode1.sv differs from upstream: BIAS_WIDTH 32
+with the round-half-up adder removed (requant is a floor shift), RESULT_WIDTH 32,
+and a B_IN_WIDTH parameter for the 8x8/16x8 variants.

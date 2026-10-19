@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Backward-compat shim — delegates to ``gemm_ip.cli``.
+"""Thin entry point that delegates to ``gemm_ip.cli``.
 
-The hardblock is now selected with ``--target`` (default: tensor_slice). This
-shim tolerates the retired ``--backend [catapult]`` invocation by dropping it.
+The hardblock is selected with ``--target`` (default: generic). A legacy
+``--backend [catapult]`` argument is accepted and dropped.
 """
 import sys
 sys.path.insert(0, "src")
 from gemm_ip.cli import main  # noqa: E402
 
 if __name__ == "__main__":
-    # Drop the retired `--backend`/`-b` flag (and a following value) and any bare
-    # `catapult` token so old callers keep working against the --target CLI.
+    # Drop a legacy `--backend`/`-b` flag (and its value) and any bare `catapult`
+    # token; the --target CLI has no such options.
     argv, out, skip = sys.argv[1:], [], False
     for a in argv:
         if skip:

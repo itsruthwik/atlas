@@ -7,7 +7,7 @@ Per package (``<output_dir>/<name>/``) this emits the cmvu-style file set:
 * ``<name>_gemm_ip.h``- public stream entry + ``ccore`` class:
     - ``__SYNTHESIS__ && BLACKBOX_FLOW``: ``ac_blackbox`` binding to the core
     - otherwise: a behavioral C++ twin (exact int math with the same baked
-      weights/bias) whose result timing mirrors the wrapper's out_valid so
+      weights/bias) whose result timing matches the wrapper's out_valid so
       Catapult csim and SCVerify see the same transaction schedule
 * ``<name>_inst.cpp`` - Catapult top (stream entry)
 * ``<name>_tb.cpp``   - self-checking csim TB (same golden arithmetic)
@@ -346,10 +346,7 @@ void ${name}_gemm_stream_const_weights(ac_channel<data_T> &a_stream,
     // in_ready, so the HLS schedule cannot depend on any DUT output. One A row
     // is presented every PERIOD calls (compile-time constant) and results are
     // captured by polling out_valid. The trip count is fixed, so Catapult keeps
-    // `en` asserted every call and never inserts handshake wait states -- the
-    // old closed-loop entry let Catapult derive en/core_wen from sampled DUT
-    // signals, which drifted the software and RTL timelines for multi-pass
-    // schedules.
+    // `en` asserted every call and never inserts handshake wait states.
     ac_int<${A_BITS}, false> a_row = 0;
     int rows_in = 0;
     #pragma hls_pipeline_init_interval 1
@@ -457,7 +454,7 @@ ${blackbox_bind}
         out_valid = 0;
         res_row   = 0;
 #else
-        // Behavioral twin: capture the runtime B stream directly in hls4ml's
+        // Behavioral model: capture the runtime B stream directly in hls4ml's
         // own beat format (same layout the RTL wrapper's load FSM consumes --
         // no native-tile reorder), then the same KP*NP + D + 1 result delay
         // as the const-weights model. B is a per-instance runtime operand.

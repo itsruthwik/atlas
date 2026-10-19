@@ -5,8 +5,7 @@ how a gemm config maps onto the `mvu_vvu_axi` / `memstream` parameters documente
 in [`mvau-rtl-parameters.md`](mvau-rtl-parameters.md). The authoritative code is
 `../geometry.py` (`resolve_fold`, `fold_plan`); this is the narrative. For the
 compute core's internal structure (why DSP58 packs 3 K-lanes per DSP, the PCOUT
-cascade, `SEGMENTLEN`), see `finn_space/MVU_space/03_compute_cores.md` at the repo
-root rather than this file.
+cascade, `SEGMENTLEN`), see the vendored `../rtl_static/mvu_vvu_8sx9_dsp58.sv`.
 
 ## Config path
 
@@ -52,7 +51,7 @@ Recall the mapping: **`MW = K`, `MH = N`, `numInputVectors = M`**.
 | `accum_precision` | **currently inert** — `ACCU_WIDTH` is always auto-sized (§5) | — |
 | `interface` | `stream` only; `array` (io_parallel) is rejected | MVU is a streaming core |
 
-`strategy`, `pe`/`simd` (manual bypass), and `k_tiles` also exist; `pe`/`simd` skip
+`pe`/`simd` (manual bypass) and `k_tiles` also exist; `pe`/`simd` skip
 `resolve_fold` entirely (the caller states the fold directly), and `k_tiles` is a
 physical/BRAM-shape choice, not something the fold derives.
 
@@ -118,8 +117,8 @@ On this core both axes cost the same DSPs for a given RF: fold-N spends
 the division is exact. Fold-N is still the default for two reasons: the whole K
 reduction stays inside one DSP58 PCOUT cascade per PE (no fabric adders, no
 extra accumulation passes), and the `ceil` rounding waste of a partially filled
-cascade is paid once per PE — of which fold-N has RF times fewer than fold-K. See
-`finn_space/MVU_space/03_compute_cores.md` for the cascade structure itself.
+cascade is paid once per PE — of which fold-N has RF times fewer than fold-K. The
+cascade structure is in the vendored `mvu_vvu_8sx9_dsp58.sv`.
 
 ---
 
@@ -153,8 +152,8 @@ is the vendored core's own raw beat, upstream of the shim's per-lane requantize 
 beat the shim actually presents (and the one the 4096-bit beat-width check bounds) is the
 narrower `PE·out_width` (or `NT·PE·out_width` under N-tiling) — see §7. Fill latency and
 output cadence are deterministic RTL properties, not resource knobs; see
-`../geometry.py` (`latency_cycles`, `output_ii`) and
-`finn_space/MVU_space/03_compute_cores.md` for their derivation.
+`../geometry.py` (`latency_cycles`, `output_ii`) and the vendored
+`mvu_vvu_8sx9_dsp58.sv`.
 
 ---
 
@@ -171,7 +170,7 @@ result FIFO out.
 - **output fan-in** — each tile's raw `PE*ACCU_WIDTH` beat goes through a per-lane
   requantize stage (bias add, shift + round-half-up + wrap) narrowing it to
   `PE*out_width` before the tiles concatenate into one beat, tile `ti` at
-  `[ti·PB +: PB]` (`PB` now the narrow, post-requant per-tile width);
+  `[ti·PB +: PB]` (`PB` is the narrow, post-requant per-tile width);
   `p_write = &out_tvalid`.
 - **bit contract** — in beat `nf`, tile `ti` lane `pe` (bits `ti·PB + pe·out_width`)
   is the already-requantized code for **global** output column
@@ -183,11 +182,10 @@ result FIFO out.
 
 The tiles are identical modules fed identical inputs with identical output
 backpressure, so they run in provable lockstep — the broadcast/fan-in reductions
-are exact. Setting `n_tiles=1` reduces exactly to the original single-core shim.
+are exact. Setting `n_tiles=1` reduces exactly to the single-core shim.
 
-**Surfacing:** `n_tiles` is live at the gemm-ip-gen layer (Python API, or the
-`--config` field). The hls4ml frontend does **not** emit it yet, so the full ATLAS
-flow defaults every GEMM to `n_tiles=1` (single core) until the field is plumbed.
+**Surfacing:** `n_tiles` is set via the `--config` field or the Python API; the hls4ml
+frontend does not currently set it, so GEMMs default to a single core.
 
 ---
 
@@ -205,7 +203,7 @@ line (addr) :  wmem = nf·SF + sf               # nf outer, sf inner
 within word :  W[nf·PE+pe][sf·SIMD+s]  at bit (pe·SIMD + s)·WEIGHT_WIDTH   # SIMD=LSB, PE outer
 ```
 
-This is byte-exact-validated against FINN's own flip-based packer. Without a
+This matches FINN's own flip-based packer byte for byte (checked in `tests/test_mvau_weightpack.py`). Without a
 `weight_file` the generator bakes a deterministic synthetic matrix (tests /
 standalone). Under `fold_axis="n"` the padded N columns are zero-weight; those
 lanes are never computed by the requant stage or read by the drain, so they never
@@ -214,7 +212,7 @@ reach the caller.
 ### Requant stage (Keras order: matmul → bias → quantize), in the shim, not the drain
 
 The raw accumulator code carries `2^product_frac` where
-`product_frac = input_frac + weight_frac`. This whole step now runs per-lane in
+`product_frac = input_frac + weight_frac`. This whole step runs per-lane in
 the RTL shim (`../rtl.py`), upstream of `p_din`, not in the HLS drain — the drain
 (both hls4ml-facing and standalone) is a pure unpack of the already-requantized,
 `out_width`-wide lanes:

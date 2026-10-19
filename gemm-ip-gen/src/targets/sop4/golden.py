@@ -237,7 +237,7 @@ def b_load_beats_row_major(B, k, n):
 def _en_gap_decls(seed):
     """``en`` driver + ``step`` task for an en-gap-stressed TB.
 
-    Mirrors the HLS blackbox start qualifier: ``en`` is driven by registered
+    Matches the HLS blackbox start qualifier: ``en`` is driven by registered
     control logic that changes just after ``posedge clk``, so a value read
     right after an edge (before that edge's own nonblocking updates land) is
     the value that was stable *during* the cycle ending at that edge -- the

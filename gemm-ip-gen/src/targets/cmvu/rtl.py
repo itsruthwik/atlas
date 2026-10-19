@@ -8,7 +8,7 @@ datapath split):
   ``out_valid``). The wrapper buffers the row and replays the spec's N-outer /
   K-inner pass schedule itself -- the sequencer lives in the generated
   Verilog (tensor_slice pattern), never in C++.
-* Spatial composition is generated here, never taken from ``cmvu_array``:
+* Spatial composition is generated here from ``cmvu_mode1`` instances:
   ``n_spatial`` broadcast rows x ``k_spatial`` cascade columns of
   ``cmvu_mode1``. Cascade hop and broadcast hop are both 1 cycle; column ``c``
   is skewed by ``c`` cycles; row ``r``'s tail emission is de-skewed so every
@@ -790,7 +790,7 @@ def generate_core(m, k, n, kfold, nfold, weight_matrix, bias_codes=None, shift=0
         add("    assign rb_ready = (~busy | row_last) & next_set_full;")
     add("    // Framing MUST be gated by valid: cmvu_mode1's `done` is an")
     add("    // unconditional delay of acc_last, so an idle-time acc_last would")
-    add("    // latch `done` permanently (the cmvu_array.sv single-pass bug).")
+    add("    // latch `done` permanently.")
     add("    wire first_pulse = busy && (kp == '0);")
     add("    wire last_pulse  = busy && (kp == K_PASSES - 1);")
     # Slot base np*K_PASSES as a constant per group (see _const_mux): with K_PASSES not a power

@@ -1,7 +1,7 @@
 """C++ emitters for the `v-generic` behavioral-HLS GEMM target (tool: Vitis HLS).
 
 No RTL blackbox / hardblock: these emit plain synthesizable C++ that Vitis HLS
-turns into RTL. The four entry points mirror the hls4ml Vitis seam
+turns into RTL. The four entry points match the hls4ml Vitis seam
 (``nnet::gemm_{stream,stream_const_weights,array,array_const_weights}``) and are the
 behavioral triple-loop from ``nnet_gemm_behavioral.h`` promoted to synthesizable
 form (HLS pragmas, ``ap_fixed`` arithmetic, ``nnet::array`` beats, per-shape
@@ -25,8 +25,7 @@ Both callers' ``CONFIG_T`` carry the same accessor contract: the const-weight
 entries take no weight/bias arguments at all, reading
 ``CONFIG_T::gemm_weight_beats()`` / ``CONFIG_T::gemm_bias()`` instead (the
 standalone ``config_header()`` backs these with the same baked
-``<name>_weights.h`` / ``<name>_bias.h`` ROMs the old explicit-argument signature
-used to wire in from ``top_cpp()``), and gate the add on the same
+``<name>_weights.h`` / ``<name>_bias.h`` ROMs), and gate the add on the same
 ``gemm_ip_has_bias<CONFIG_T::gemm_ip_id>`` trait (``combined_header()`` builds one
 specialization per manifest layer; ``gemm_ip_header()`` builds the single
 specialization its one layer needs). The two-operand entries in both callers
@@ -74,7 +73,9 @@ def _ap_type(precision, default):
 
 
 
-# ── Resource-kernel per-row core (mirrors hls4ml's nnet_dense_resource.h) ─────────
+# ── Resource-kernel per-row core (follows hls4ml's nnet_dense_resource.h) ─────────
+#
+# "Baseline" below means hls4ml's nnet_dense_resource.h.
 #
 # hls4ml's dense_resource picks one of three schedules by reuse_factor (rf) vs n_in
 # (== gemm_k): rf<=n_in, rf>n_in with rf%n_in==0, or the general remainder case. Each
@@ -381,7 +382,7 @@ def gemm_ip_header(name, has_bias=True):
     dispatch is needed here. Bias comes from ``CONFIG_T::gemm_bias()`` (which
     ``config_header()`` backs with the baked ``<name>_bias_rom``) and, for the
     const-weight entries, the weight ROM comes from ``CONFIG_T::gemm_weight_beats()``
-    the same way. ``has_bias`` (default True, matching the previous always-add
+    the same way. ``has_bias`` (default True, matching the always-add
     behavior of this standalone self-test path) picks whether the one
     ``gemm_ip_id`` this package defines gets a ``gemm_ip_has_bias`` specialization
     of ``false`` -- exactly the trait the combined header's const-weight kernels
@@ -421,14 +422,14 @@ def gemm_ip_header(name, has_bias=True):
 # SecondOperandRowMajor), and gemm_stream_const_weights unpacks narrow input beats
 # into a gemm_k-wide row. Header-only + synthesizable -> no add_files (see sources
 # tcl). Built on the shared gemm_row_resource core (three reuse-factor regimes,
-# mirroring hls4ml's nnet_dense_resource dispatch on rf vs n_in); ReuseFactor
+# same as hls4ml's nnet_dense_resource dispatch on rf vs n_in); ReuseFactor
 # reaches the core through gemm_rf<CONFIG_T> (hls4ml injects it into each layer's
 # gemm config; the generic target validates/snaps it, see gemm_rf_override below).
 _GEMM_IP_COMBINED_FUNCS = r"""
 namespace nnet {
 """ + _GEMM_ROW_RESOURCE_CORE + r"""
 
-// gemm_array — io_parallel, TWO activation operands. Extrapolation beyond baseline
+// gemm_array — io_parallel, TWO activation operands. hls4ml's dense_resource has no two-operand kernel
 // (dense_resource has no two-operand kernel): b_cols is already resident, so the
 // per-row resource core runs over it directly, treating b_cols as weight_cols. No bias
 // (contract signature; a two-operand GEMM never owns one) — gemm_row_resource still
@@ -684,7 +685,7 @@ def config_header(name, m, k, n, input_precision=None, weight_precision=None,
     included from inside this header, right after the typedefs they need
     (``{name}_bias_t`` / ``{name}_b_col_t``); those files also include this one, but
     the include guard makes the round trip a no-op, so ordering is inconsequential
-    at the call site (``top_cpp`` no longer needs to include them itself)."""
+    at the call site (``top_cpp`` does not need to include them itself)."""
     rf = max(1, int(reuse_factor or 1))
     mult_limit = -(-(int(k) * int(n)) // rf)   # ceil(gemm_k*gemm_n / reuse_factor)
     input_t = _ap_type(input_precision, "ap_fixed<16,6>")

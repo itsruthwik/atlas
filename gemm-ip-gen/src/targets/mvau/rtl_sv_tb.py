@@ -3,10 +3,9 @@ driven with real xvlog/xelab/xsim (see run_rtl_tests.py).
 
 Unlike golden.py (which emits a C++ TB for Vitis HLS csim/cosim), this module
 drives the *raw shim* Verilog (rtl.generate_shim / generate_two_operand_shim)
-directly at the RTL level with a hand-written SV TB, exactly the way
-tensor_slice/golden.py drives its combined core with an iverilog TB. The two
-port "shapes" actually emitted (see rtl.py, confirmed by reading generated
-.v output and the mvu_vvu_axi shim sources):
+directly at the RTL level with a hand-written SV TB (same convention as
+tensor_slice/golden.py, which drives its combined core with an iverilog TB). The
+two port "shapes" emitted (see rtl.py):
 
   ws       -- weight-stationary: ap_ctrl_chain + a_dout/a_empty_n/a_read +
               p_din/p_full_n/p_write. One raw K-wide beat in, one raw N-wide
@@ -15,10 +14,10 @@ port "shapes" actually emitted (see rtl.py, confirmed by reading generated
               counters with an inflight cap, so consecutive nodes overlap.
   2op      -- two-operand, single-tile (``dynamic_load_2op``, any depth incl.
               the fully-spatial DEPTH==1 case): same ap_ctrl_chain pins as ws,
-              PLUS b_dout/b_empty_n/b_read. B is the loader's own narrow beat
-              (PE-wide Mode A / SIMD-wide Mode B), A is SF beats/vector of
-              byte-aligned SIMD*AW bits, P is NF beats/vector of byte-aligned
-              PE*out_width bits (SF==NF==1 -> one beat each). Control is the
+              PLUS b_dout/b_empty_n/b_read. B is one raw B row (N*WW bits,
+              row-major) or column (K*WW bits, col-major) per beat; A is one
+              raw K*AW row per beat and P one raw N*out_width row per beat.
+              Control is the
               same shared ``_decoupled_ctrl`` handshake ws/kt use
               (generate_two_operand_shim): consecutive nodes overlap, no idle
               gap. B loading (b_read) is un-gated by ap_ctrl throughout.
@@ -35,7 +34,7 @@ are supplied).
 from pathlib import Path
 
 
-# ── deterministic reference generators (mirrors golden.py's C-twin formulas) ──
+# ── deterministic reference generators (same formulas as golden.py's C twin) ──
 
 def synth_weights(n, k, ww, seed=42):
     """Same deterministic [K][N] weight matrix as package._synth_weights."""
@@ -293,7 +292,7 @@ def generate_sv_tb(kind, module_name, ab, pb, a_beats, p_beats, n_nodes,
                    late_b=False, late_b_node=1, late_b_delay=15):
     """Build the SV TB text. ``kind`` is 'ws' (no B port) or '2op' (has B port).
 
-    ``backpressure`` (default True, unchanged behaviour): random a_empty_n /
+    ``backpressure`` (default True): random a_empty_n /
     b_empty_n gaps and random p_full_n stalls, biased toward valid/ready.
     When False, a_empty_n/b_empty_n/p_full_n are asserted every cycle data
     remains (no artificial stalling), so measured cycles reflect only the
@@ -384,13 +383,10 @@ def generate_sv_tb(kind, module_name, ab, pb, a_beats, p_beats, n_nodes,
   always @(posedge ap_clk)
     if (!ap_rst && p_write && p_full_n) $display("P_BEAT cyc=%0d", cyc);"""
     elif fsm_debug:
-        # NOTE: the two-operand shim no longer has an IDLE/FILL/WRITE/DRAIN/RUN state
-        # register (dynamic_load_2op replaces that FSM), nor its own run_r/done_r pair
-        # -- ap_ctrl now runs on the shared _decoupled_ctrl handshake (same as ws/kt).
-        # FSM_WRITE (there is no WRITE phase to load B into anymore; B streams into the
-        # loader independently of ap_ctrl) is dropped; FSM_RUN stamps dut.in_open's
-        # rising edge (the node-admission window, gates A/weight consumption) instead
-        # of a state-register transition.
+        # The two-operand shim has no FSM state register; FSM_RUN stamps the rising
+        # edge of dut.in_open (the node-admission window, which gates A/weight
+        # consumption). ap_ctrl runs on the shared _decoupled_ctrl handshake (same as
+        # ws/kt), and B streams into the loader independently of ap_ctrl.
         fsm_debug_process = """\
   // ---- fsm_debug: extra latency-breakdown stamps ----
   reg dbg_prev_run = 1'b0;

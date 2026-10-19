@@ -9,8 +9,7 @@ For const_weights packages the golden reads the same baked ROM the IP uses
 (``<name>_weight_cols_rom`` from ``<name>_weights.h``), so it matches by
 construction regardless of the baked values.
 
-Historically this lived at ``targets/generic/golden.py``; both generic implementations import it from here.
-imports it through that path's thin re-export shim so nothing there changed.
+Both generic implementations (v_generic, c_generic) import it from here.
 """
 
 

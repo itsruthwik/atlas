@@ -1,6 +1,6 @@
 """Assemble a `c-generic` behavioral-HLS GEMM package for Catapult.
 
-The Catapult twin of ``v-generic/package.py``: same file *shape* (per-IP
+The Catapult counterpart of ``v-generic/package.py``: same file *shape* (per-IP
 ``<name>_gemm_ip.h`` / ``_config.h`` / ``_bias.h`` [/ ``_weights.h``],
 ``<name>_top.cpp``, ``<name>_tb.cpp``, ``nnet_types.h``) plus
 ``gemm_ip_combined.h`` (the whole-model integration header hls4ml-gemm's
@@ -145,7 +145,7 @@ CCS_MAIN(int argc, char **argv) {{
 
 
 def _run_catapult_tcl(name, clock_ns):
-    """Solution/tech setup mirroring tensor_slice's ``gen_tcl`` (matches the
+    """Solution/tech setup, same as tensor_slice's ``gen_tcl`` (matches the
     Xilinx library and 5 ns clock hls4ml's Catapult build_prj.tcl uses for
     the real design flow, so results are comparable), but for a
     behavioral (non-blackbox) top: ``go analyze`` straight through

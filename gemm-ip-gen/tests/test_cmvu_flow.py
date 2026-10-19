@@ -135,7 +135,7 @@ def test_package_requires_folds(tmp_path):
 
 
 def test_package_accepts_trn_output(tmp_path):
-    # TRN is now accepted (no rounding constant folded into the bias)
+    # TRN is accepted (no rounding constant folded into the bias)
     pkg = T.package((4, 4, 8),
                     _cfg(name="trn", output_precision="fixed<8,0,TRN,WRAP,0>",
                          output_dir=str(tmp_path)))

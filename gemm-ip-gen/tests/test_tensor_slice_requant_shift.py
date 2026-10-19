@@ -1,8 +1,8 @@
 """The tensor_slice total gemm->result shift must be frac(a)+frac(b)-frac(out)
 for EVERY result precision, including one with no fraction bits and an unset
-one. A legacy guard used to force the shift to zero in those cases and let the
-drain rescale; the drain is a pure unpack now, so that would ship the raw
-product-scale accumulator as the result."""
+one. Forcing the shift to zero in those cases would leave nothing to rescale
+(the drain is a pure unpack) and ship the raw product-scale accumulator as
+the result."""
 import re
 from pathlib import Path
 

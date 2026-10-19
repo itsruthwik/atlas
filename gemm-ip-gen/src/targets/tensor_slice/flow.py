@@ -1,7 +1,7 @@
 """tensor_slice target: binds the hardblock's modules to the Target contract.
 
 Delegates each contract method to the sibling modules — ``geometry`` (tiling),
-``rtl`` (synth/behavioral Verilog), ``golden`` (self-checking testbench),
+``rtl`` (structural Verilog), ``golden`` (self-checking testbench),
 ``package`` (the full blackbox package), and ``run_rtl_tests`` (the RTL
 regression). The heavy modules (``package`` pulls in ``gemm_ip.quant``;
 ``run_rtl_tests`` shells out to iverilog) are imported lazily so importing this
@@ -120,7 +120,7 @@ class TensorSliceTarget(Target):
         return _rtl.generate_synth_verilog(*shape, **kwargs)
 
     def emit_behavioral(self, shape, **kwargs):
-        # Single-branch RTL: behavioral IS structural (no sim-only model).
+        # The behavioral emitter returns the same structural RTL.
         return _rtl.generate_synth_verilog(*shape, **kwargs)
 
     def golden(self, shape, seed=42, **kwargs):
@@ -167,8 +167,7 @@ class TensorSliceTarget(Target):
             # honouring the explicit MFold/KFold/NFold knobs. The legacy
             # single-axis ``fold_axis``/``reuse_factor`` path is the degenerate
             # case of this (one axis folded), so single-axis runs are
-            # unchanged; combined folds now report the geometry actually built
-            # instead of a single-axis approximation.
+            # unchanged; combined folds report the geometry actually built.
             m_rf, k_rf, n_rf = _axis_reuse_factors(
                 fold_axis, item.get("reuse_factor", 1),
                 item.get("m_reuse_factor"), item.get("k_reuse_factor"),

@@ -109,15 +109,13 @@ python -m gemm_ip --target generic --tool catapult --m 8 --k 8 --n 8 --name gemm
 python -m gemm_ip --config gemm_config.json --output_dir ./output
 ```
 
-### Using backward-compat shims
+### Catapult package script
 
-If you have existing scripts that call the old entry points, they still work:
+`generate_catapult_pkg.py` is a thin wrapper over the same generator (default
+target: `generic`):
 
 ```bash
 python generate_catapult_pkg.py --m 8 --k 8 --n 8 --name gemm_8x8x8
-
-# Legacy config-driven flow
-python generate_gemm_ip.py gemm_config.json ./output
 ```
 
 The config file is written automatically by hls4ml when `Strategy: GEMM` is
@@ -162,28 +160,31 @@ For a package named `<name>`:
 
 Typed hls4ml adapters are emitted for both integration styles:
 
-- `nnet::gemm_ip_stream(...)` for stream-fed layers
-- `nnet::gemm_ip_array(...)` for array-fed layers
+- `nnet::<name>_gemm_ip_stream(...)` for stream-fed layers
+- `nnet::<name>_gemm_ip_array(...)` for array-fed layers
 
-The selected `interface` value is preserved in `integration_manifest.json` and
-used by `gemm_ip_combined.h` to dispatch the matching adapter for each generated
-shape.
+Each package also emits `_const_weights` variants for weight-stationary layers.
+`gemm_ip_combined.h` adds shape-dispatching `nnet::` versions (`gemm_stream`,
+`gemm_array`, `gemm_stream_const_weights`, `gemm_array_const_weights`) that route
+each call to the matching per-package adapter. The selected `interface` value is
+preserved in `integration_manifest.json`.
 
 ## Testing
 
-The RTL-level regression generates the behavioral wrapper + a self-checking
+The RTL-level regression generates the structural combined core + a self-checking
 testbench for a spread of shapes and runs them under Icarus Verilog:
 
 ```bash
-# 10 shapes x 3 seeds (behavioral combined core; no external slice IP needed)
+# 10 shapes x 3 seeds (structural combined core, linked with the slice model)
 src/targets/tensor_slice/run_rtl_tests.sh
 
 # a subset
 src/targets/tensor_slice/run_rtl_tests.sh --cases 8x8x8 16x16x16 --seeds 1 7
 ```
 
-It compiles the combined core without `-DSYNTHESIS`, so the `ifndef SYNTHESIS`
-behavioral branch (which does the matmul directly) is the one simulated. The same
+The regression simulates the structural combined core (a grid of
+`tensor_slice_int8_atlas` tiles) under Icarus Verilog, compiling with
+`-DSYNTHESIS` and linking the slice model. The same
 regression is reachable through the target contract as `Target.rtl_test(...)`.
 The tool-level bar — a real Catapult C-synth + QuestaSim C-vs-RTL cosim — is
 covered under **Catapult SCVerify** below.
@@ -195,21 +196,21 @@ For Catapult 2026.1+ with QuestaSIM:
 ```bash
 python -m gemm_ip --m 8 --k 8 --n 8 --name gemm_8x8x8 --output_dir ./pkg
 cd pkg/gemm_8x8x8
-catapult -shell -f run_catapult.tcl   # synthesis (38 cycles, nangate-45nm)
+catapult -shell -f run_catapult.tcl   # synthesis
 cd gemm_8x8x8_proj/gemm_8x8x8_sol.v1
 echo 'QuestaSIM_Path := /path/to/questasim' > scverify/ccs_env.mk
 make -f scverify/Verify_concat_sim_rtl_v_msim.mk sim
 ```
 
-The combined core uses `ifndef SYNTHESIS` (behavioral grid for simulation)
-and `else` (structural synth wrapper for synthesis). SCVerify compares the
-C++ golden against the RTL behavioral model automatically.
+The structural core is used for both simulation and synthesis. SCVerify compares
+the C++ model against the RTL.
 
-## Reference
+## Reference (tensor_slice)
 
-- `docs/rtl_contract.md` — RTL port interfaces, data layout, synth protocol
-- `docs/gemm-ip-integration.md` — hls4ml contract, wrapper phases, verification
-- `docs/wrapper_timing_model.md` — latency formulas, blackbox binding
+- `docs/rtl_contract.md` — tensor_slice RTL port interfaces, data layout, synth protocol
+- `docs/gemm-ip-integration.md` — tensor_slice hls4ml contract, wrapper phases, verification
+- `docs/wrapper_timing_model.md` — tensor_slice latency formulas, blackbox binding
+- `docs/wrapper_run_loop.md` — tensor_slice wrapper run loop
 - `src/gemm_ip/` — thin, target-agnostic core (cli, config, quant, registry, …)
 - `src/targets/base.py` — the Target contract
 - `src/targets/tensor_slice/` — the tensor_slice target: geometry, RTL/testbench generators, package

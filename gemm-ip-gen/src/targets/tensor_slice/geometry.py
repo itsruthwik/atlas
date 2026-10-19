@@ -12,8 +12,7 @@ from pathlib import Path
 
 LANE_WIDTH = 8  # tensor_slice processes 8 int8 lanes per tile per cycle
 
-# Standalone slice IP RTL for this target (external; not required for the
-# behavioral RTL path, only for structural synthesis).
+# Standalone slice RTL for this target; simulation and synthesis both link it.
 TENSOR_SLICE_SRC = Path(__file__).resolve().parent / "tensor_slice_int8_atlas.v"
 
 
@@ -44,19 +43,6 @@ def k_chunks(k):
     return _ceil_div(k, LANE_WIDTH)
 
 
-def k_chunk_size(k, chunk_index):
-    """Valid K lanes in one 8-lane chunk."""
-    remain = int(k) - int(chunk_index) * LANE_WIDTH
-    if remain <= 0:
-        return 0
-    return min(LANE_WIDTH, remain)
-
-
-def k_chunk_mask(k, chunk_index):
-    """8-bit validity mask for one K chunk."""
-    return tail_mask_hex(k, chunk_index)
-
-
 def k_passes(k, k_spatial):
     """Number of sequential passes over K needed with *k_spatial* parallel chunks.
 
@@ -66,11 +52,6 @@ def k_passes(k, k_spatial):
     """
     kc = k_chunks(k)
     return _ceil_div(kc, int(k_spatial))
-
-
-def k_chunks_padded(k, k_spatial):
-    """Total K-chunk slots across all passes, including zero/masked padding."""
-    return k_passes(k, k_spatial) * int(k_spatial)
 
 
 def multipliers(m, n, k_spatial):
@@ -88,7 +69,7 @@ def resolve_fold_m(m, reuse_factor, name=None):
     is ``m_passes`` (which may land lower than requested -- silently).
     Requests above ``grid_rows`` (RF > grid_rows) legalize down to
     ``grid_rows`` (one row tile per frame) with a warning. RF=1 legalizes to
-    ``mg=grid_rows``, ``m_passes=1`` -- today's single-frame hardware. The
+    ``mg=grid_rows``, ``m_passes=1`` -- the single-frame hardware. The
     legal range is ``1..grid_rows``.
 
     Returns a dict: mg, m_passes, grid_rows, grid_rows_pad,
@@ -116,7 +97,7 @@ def resolve_fold_n(n, reuse_factor, name=None):
     is ``n_passes`` (which may land lower than requested -- silently).
     Requests above ``grid_cols`` (RF > grid_cols) legalize down to
     ``grid_cols`` (one column tile per frame) with a warning. RF=1 legalizes
-    to ``cg=grid_cols``, ``n_passes=1`` -- today's single-frame hardware. The
+    to ``cg=grid_cols``, ``n_passes=1`` -- the single-frame hardware. The
     legal range is ``1..grid_cols``.
 
     Returns a dict: cg, n_passes, grid_cols, grid_cols_pad,
@@ -243,7 +224,7 @@ def resolve_reuse_factor(k, reuse_factor, name=None, fold_axis="k", m=None, n=No
     """Legalize a requested ReuseFactor for the tensor_slice target.
 
     ``fold_axis`` selects which dimension ReuseFactor folds: ``"k"`` (default)
-    is the phase 1 K-partition legalization above; ``"m"`` folds row tiles
+    is the K-partition legalization above; ``"m"`` folds row tiles
     instead (see :func:`resolve_fold_m`) and keeps K fully spatial
     (``k_spatial = k_chunks``, one K pass -- the rf=1 K fields); ``"n"`` folds
     column tiles instead (see :func:`resolve_fold_n`) and also keeps K and M
@@ -304,9 +285,9 @@ def _resolve_reuse_factor_k(k, reuse_factor, name=None):
     ``k_spatial`` parallel K partitions cover ``k_chunks = ceil(k/8)`` chunks
     in ``passes = ceil(k_chunks / k_spatial)`` passes; the legalized RF is
     ``passes`` (which may land lower than requested -- silently). Requests
-    above ``k_chunks`` (RF > k_chunks) legalize down to ``k_chunks`` (today's
+    above ``k_chunks`` (RF > k_chunks) legalize down to ``k_chunks`` (the
     chunked, ks=1) with a warning. RF=1 legalizes to ``k_spatial=k_chunks``
-    (today's full-K). The legal range is ``1..k_chunks``.
+    (the full-K case). The legal range is ``1..k_chunks``.
 
     Returns a dict: k_spatial, passes, k_chunks, k_chunks_pad,
     reuse_factor_requested, reuse_factor (legalized), effective_reuse
@@ -328,7 +309,7 @@ def _resolve_reuse_factor_k(k, reuse_factor, name=None):
 def a_stream_width(m, k_spatial=1):
     """Bit-width of the activation stream packet for *m* rows.
 
-    ``k_spatial == 1`` keeps today's grid-padded word (one 64-bit lane group
+    ``k_spatial == 1`` keeps the grid-padded word (one 64-bit lane group
     per row tile). ``k_spatial > 1`` is the narrow K-spatial word: one 64-bit
     lane group per K partition, independent of row-tile count.
     """
@@ -351,14 +332,9 @@ def c_stream_width(n, out_bits=8):
     """Bit-width of the result stream packet for *n* columns.
 
     ``out_bits`` is the per-lane result width from ``output_precision`` (default
-    8 = legacy int8). 8 lanes per column tile, so width = grid_cols * 8 * out_bits.
+    8 = int8). 8 lanes per column tile, so width = grid_cols * 8 * out_bits.
     """
     return grid_cols(n) * 8 * out_bits
-
-
-def bias_stream_width(n):
-    """Bit-width of the bias stream packet for *n* columns."""
-    return b_stream_width(n)
 
 
 # ── Validity masks (for tail dimensions) ───────────────────────────────────────
@@ -443,17 +419,17 @@ def latency_cycles(k_val, grid_rows_val, grid_cols_val, m=None, n=None,
 
 
 def latency_first_out(m, k, n, k_spatial):
-    """First-output beat offset for the K-spatial behavioral sim model.
+    """First-output beat offset for the K-spatial wrapper.
 
     ``total_beats = passes * feed_beats(m, n, passes)``; the remaining wave
     latency is
     ``max(0, K' + n - total_beats)`` where ``K'`` is *k* itself whenever there
-    is no K-chunk padding (``k_spatial == 1``, today's chunked endpoint, or
-    ``k_chunks_pad == k_chunks``, today's full-K endpoint and any other
+    is no K-chunk padding (``k_spatial == 1``, the chunked endpoint, or
+    ``k_chunks_pad == k_chunks``, the full-K endpoint and any other
     passes==1 case) and is ``8 * k_chunks_pad`` otherwise (padded partial
     passes: the masked pad chunks still occupy a beat's worth of K in the
-    wave-latency term). This reproduces the existing chunked and full-K
-    formulas exactly at their endpoints.
+    wave-latency term). This matches the chunked and full-K
+    formulas at their endpoints.
     """
     ks = int(k_spatial)
     kc = k_chunks(k)
@@ -469,13 +445,13 @@ def latency_first_out(m, k, n, k_spatial):
 
 
 def combined_fold_cycles(core_m, k, core_n, k_spatial, m_passes=1, n_passes=1):
-    """Closed-form overlapped cycle model for a combined M/K/N fold, sim-branch
+    """Closed-form overlapped cycle model for a combined M/K/N fold.
 
     ``frames = m_passes * n_passes`` back-to-back groups feed the SAME
     per-group core (``core_m`` x ``k`` x ``core_n``, the group tile size after
-    fold-M/fold-N legalization). The behavioral sim scheduler (``behav_grid``
-    in rtl.py) already overlaps frame t+1's feed with frame t's compute/drain
-    (frame-slot pipeline) -- this mirrors it in closed form:
+    fold-M/fold-N legalization). The structural wrapper's frame-slot scheduler
+    overlaps frame t+1's feed with frame t's compute/drain -- this models it
+    in closed form:
 
     - ``first_out`` == ``latency_first_out(core_m, k, core_n, k_spatial)``:
       the first group's first-output offset (fill + wave latency), unaffected
@@ -520,32 +496,3 @@ def combined_fold_cycles(core_m, k, core_n, k_spatial, m_passes=1, n_passes=1):
 def dead_cycles_raw(grid_cols_val):
     """Cycles from first output to drain completion (pre-trim)."""
     return (grid_cols_val - 1) * 8 + 10
-
-
-def dead_cycles(grid_cols_val):
-    """Same as dead_cycles_raw plus 1 for pipeline register."""
-    return dead_cycles_raw(grid_cols_val) + 1
-
-
-# ── Verilog comment helpers ─────────────────────────────────────────────────────
-
-
-def tile_comment(m, k, n, gr, gc):
-    return (
-        f"// Dimensions: M={m}, K={k}, N={n}\n"
-        f"// GRID_ROWS={gr}, GRID_COLS={gc}\n"
-        f"// A tail (rows after tile {gr - 1}): {vm(tail_mask_hex(m, gr - 1))}\n"
-        f"// B tail (cols after tile {gc - 1}): {vm(tail_mask_hex(n, gc - 1))}\n"
-    )
-
-
-def verilog_tile_comment(item):
-    """Return a Verilog comment summarising grid dimensions and tail masks."""
-    gr = item["grid_rows"]
-    gc = item["grid_cols"]
-    return (
-        f"// Dimensions: n_in={item['k']}, n_out={item['n']}, m={item['m']}\n"
-        f"// GRID_ROWS={gr}, GRID_COLS={gc}\n"
-        f"// A tail mask (rows after tile {gr - 1}): {vm(tail_mask_hex(item['m'], gr - 1))}\n"
-        f"// B tail mask (cols after tile {gc - 1}): {vm(tail_mask_hex(item['n'], gc - 1))}\n"
-    )

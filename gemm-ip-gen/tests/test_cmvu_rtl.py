@@ -154,7 +154,7 @@ def test_runtime_b_core_structure():
     assert ".w_we(b_valid_r" in core
     assert ".b_in(b_in_c" in core
     # no baked weight-tile init in runtime-B mode (BIAS_WORD is still a
-    # 256-bit localparam now that BIAS_WIDTH=32, so exclude that line)
+    # 256-bit localparam with BIAS_WIDTH=32, so exclude that line)
     tile_256_lines = [ln for ln in core.splitlines()
                       if "256'h" in ln and "BIAS_WORD" not in ln]
     assert tile_256_lines == []

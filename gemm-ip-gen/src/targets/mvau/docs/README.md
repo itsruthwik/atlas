@@ -1,7 +1,8 @@
 # mvau target — documentation
 
-The `mvau` target blackboxes FINN's RTL matrix–vector unit (`mvu_vvu_axi` +
-DSP-packing cores + `memstream`) into a Vitis-HLS GEMM IP. These docs explain the
+The `mvau` target is a DSP58 dot-product-mode matrix–vector unit (vendored FINN RTL:
+`mvu_vvu_axi` + DSP-packing cores + `memstream`) packaged as a Vitis RTL-blackbox
+GEMM IP. These docs explain the
 knobs and how they compose, in two layers:
 
 1. **[`mvau-rtl-parameters.md`](mvau-rtl-parameters.md)** — the vendored FINN RTL
@@ -18,9 +19,8 @@ Read (1) to understand what the RTL expects; read (2) to understand what a user
 knob actually does to the generated hardware.
 
 This target supports Versal parts only, with a single compute core
-(`mvu_vvu_8sx9_dsp58`). For the compute core's internal structure (the DSP58
-PCOUT cascade, `SEGMENTLEN`), see `finn_space/MVU_space/03_compute_cores.md` at
-the repo root.
+(`mvu_vvu_8sx9_dsp58`). For the compute core's internal structure see the vendored
+`mvu_vvu_8sx9_dsp58.sv`.
 
 Source of truth for anything ambiguous, in order: the vendored RTL under
 `../rtl_static/`, then `../geometry.py` (folding + derivations), then

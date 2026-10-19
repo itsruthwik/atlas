@@ -41,10 +41,10 @@ RUN: for (step = 0; step < total_steps; step++) { ... }  // the frame schedule
 // The structural core's padded tail rows (physical row count above logical M)
 // are terminated by op1, not by pe_reset: pe_reset is tied low on every slice
 // (each slice masks it on any start edge and self-clears at capture, so
-// `rst` is the only recovery path). Fold-M retains a conservative legacy
-// flush hook (`DRAIN_ARRAY_WL_PADDED_ROWS`/`DRAIN_ARRAY_PADDED_ROWS`, `physical_rows - m`
-// idle calls); it's normally zero-trip because fold-M's generated core M is
-// tile-aligned today.
+// `rst` is the only recovery path). Fold-M retains a flush hook
+// (`DRAIN_ARRAY_WL_PADDED_ROWS`/`DRAIN_ARRAY_PADDED_ROWS`, `physical_rows - m`
+// idle calls) that is currently zero-trip because fold-M's generated core M is
+// tile-aligned.
 ```
 
 ```text
@@ -165,16 +165,16 @@ fails hard if the budget cannot cover the feed itself. K- and N-fold packages
 size the tail on the logical `M`, not the physical `MR = ceil(M/8)*8`: op1
 stops the structural core's drain at the logical M'th row, so the masked
 physical tail rows never need loop headroom (pe_reset plays no part in this —
-it stays tied low throughout). Fold-M retains its conservative legacy flush
-hook (`DRAIN_ARRAY_WL_PADDED_ROWS`/`DRAIN_ARRAY_PADDED_ROWS`, `physical_rows - m`
-idle calls); its generated core M is tile-aligned today, so that hook is
-zero-trip.
+it stays tied low throughout). Fold-M retains a flush hook
+(`DRAIN_ARRAY_WL_PADDED_ROWS`/`DRAIN_ARRAY_PADDED_ROWS`, `physical_rows - m`
+idle calls) that is currently zero-trip because its generated core M is
+tile-aligned.
 
 ## Timing diagram — 8×8×8
 
 `total_beats = 8`, `first_out = 16`, `M = 8`, `n_frames = 1`, so
 `total_steps = 28`. One column = one RUN iteration = one core cycle (row
-positions are the behavioral core's):
+positions are the C++ sim core's):
 
 ```
 RUN step      : 0  1  2  3  4  5  6  7 | 8 ......... 15 |16 17 18 19 20 21 22 23 |24 25 26 27
@@ -308,7 +308,7 @@ differences are what `M` means and what the loop reads/captures:
   `K_CHUNKS * N`) entries for every frame — no group-scoped addressing needed.
 - RF=1 (`m_passes == 1`) is a single frame: the loop's fold-M-only feed/
   capture text collapses to the ordinary single-frame path with `logical_m ==
-  M_g`, matching today's (`FoldAxis="k"`) single-frame hardware.
+  M_g`, matching the (`FoldAxis="k"`) single-frame hardware.
 
 ## Fold-N multi-frame schedule (FoldAxis="n")
 
@@ -357,7 +357,7 @@ N. `logical_n` (the true N) is a second quantity used only where noted below.
   its own pass -- only the COLUMN assembly is deferred to the emission loop.
 - RF=1 (`n_passes == 1`) is a single frame: `logical_n == N_g`, the A replay
   buffer and B restriction are unused (`g` is always 0), and the emission
-  loop's `c_buf` round-trip reproduces today's inline per-call capture
+  loop's `c_buf` round-trip reproduces the inline per-call capture
   exactly (same rescale/bias/cast text, just deferred by one loop) --
   byte-identical text to `FoldAxis="k"`'s single-frame path (n_passes==1
   short-circuits the c_buf/emission text entirely; see

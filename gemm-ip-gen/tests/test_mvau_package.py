@@ -4,6 +4,7 @@ These are tool-free (no Vitis). Simulation (csim/cosim) is validated separately,
 via standalone Vitis runs, not this suite.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -45,7 +46,7 @@ def test_blackbox_json_contract(tmp_path):
     # module name must equal the C function name (Vitis cosim gotcha)
     assert j["c_function_name"] == j["rtl_top_module_name"] == "gemm_stream_gemm_4x4x4"
     rcs = j["rtl_common_signal"]
-    # CE mandatory + all five ap_ctrl keys present (2025.2 requirements)
+    # CE mandatory + all five ap_ctrl keys present (Vitis RTL-blackbox JSON requirements)
     assert rcs["module_clock_enable"] == "ap_ce"
     for k in ("idle", "start", "ready", "done", "continue"):
         assert f"ap_ctrl_chain_protocol_{k}" in rcs
@@ -72,7 +73,7 @@ def test_shim_module_name_matches_c_function(tmp_path):
 
 def test_folded_top_beat_counts(tmp_path):
     # (3,16,8) rf=16, fold-k: SIMD floor=ceil(16/3)=6 -> RF legalizes to 6, PE=8,
-    # SIMD=3, SF=6 (k_pad=18). The K-padding + SF fan-out now live in the RTL
+    # SIMD=3, SF=6 (k_pad=18). The K-padding + SF fan-out live in the RTL
     # wrapper (_generate_ws_shim), not this top -- the top is a pure passthrough:
     # one raw K*AW-bit beat/vector in, one raw N*out_width-bit beat/vector out.
     pkg = _gen(tmp_path, (3, 16, 8), "gemm_3x16x8_f", reuse_factor=16, fold_axis="k")
@@ -139,8 +140,8 @@ def test_n_tiling_stitched_in_rtl(tmp_path):
         dat = (pkg / "rtl_static" / f"gemm_nt_weights_t{ti}.dat").resolve()
         assert f'.INIT_FILE("{dat}")' in v
 
-    # C twin does the N-tile stitching + pad-column drop (mirroring the RTL); the
-    # top is now a pure passthrough (that logic moved into the RTL wrapper).
+    # C twin does the N-tile stitching + pad-column drop (as the RTL does); the
+    # top is a pure passthrough (that logic lives in the RTL wrapper).
     twin = (pkg / "gemm_nt_core.cpp").read_text()
     assert "ti < 2" in twin and "gemm_stream_gemm_nt_W[8][8]" in twin
     top = (pkg / "gemm_nt_top.cpp").read_text()
@@ -158,7 +159,7 @@ def test_k_tiling_unpadded_boundary_and_grid_stitched_in_rtl(tmp_path):
     assert "input  wire [127:0] a_dout" in v      # K*AW = 16*8, unpadded
     assert "output wire [63:0] p_din" in v        # N*out_width = 4*16, unpadded
     assert "arow_reg" in v and "orow_reg" in v
-    assert "sf_cnt" in v   # per-tile SF fan-out now lives in the wrapper
+    assert "sf_cnt" in v   # per-tile SF fan-out lives in the wrapper
 
     top = (pkg / "gemm_kt_top.cpp").read_text()
     assert "feed_a" in top and "drain_c" in top and "static void unpack(" not in top   # copies only
@@ -179,7 +180,7 @@ def test_k_tiling_csim_matches_golden(tmp_path):
     # the K-tiled counterpart of the plain-path bit-exactness check.
     import subprocess
     pkg = _gen(tmp_path, (1, 16, 4), "gemm_kt", k_tiles=2, reuse_factor=8, fold_axis="k")
-    vitis_inc = "/mnt/vault1/tools/AMD/Vitis_HLS/2024.1/include"
+    vitis_inc = os.path.join(os.environ.get("XILINX_HLS", ""), "include")
     if not Path(vitis_inc).is_dir():
         pytest.skip("Vitis HLS headers not available in this environment")
     exe = tmp_path / "kt_tb"
@@ -252,7 +253,7 @@ def test_affine_drain_present(tmp_path):
     pkg = _gen(tmp_path, (3, 16, 8), "gemm_3x16x8_f", reuse_factor=16, fold_axis="k")
     # requant (shift + round-half-up + wrap) lives in the core twin (and the RTL
     # requant stage), emitting an already-narrow, already-unpadded beat; the top
-    # is now a pure passthrough into the blackbox (no repack/unpack of its own).
+    # is a pure passthrough into the blackbox (no repack/unpack of its own).
     core = (pkg / "gemm_3x16x8_f_core.cpp").read_text()
     assert "round-half-up" in core and "wrap" in core
     top = (pkg / "gemm_3x16x8_f_top.cpp").read_text()
@@ -275,7 +276,7 @@ def test_reject_non_versal_part(tmp_path):
 
 def test_bias_scaled_and_added(tmp_path):
     # per-column bias, scaled to the accumulator (2^(fa+fb)=2^8) domain and added.
-    # Bias now lives in the core twin (matches the RTL requant stage's bias ROM),
+    # Bias lives in the core twin (matches the RTL requant stage's bias ROM),
     # not the top-level drain.
     bias = [0.5, -0.25, 0.0, 0.25, 1.0, -1.0, 0.75, -0.5]
     pkg = _gen(tmp_path, (2, 8, 8), "gb", reuse_factor=1, bias=bias)
@@ -289,7 +290,7 @@ def test_bias_scaled_and_added(tmp_path):
 
 
 def test_truncating_result_floors_through_the_bias_codes(tmp_path):
-    # The requant stage's shift is now a plain arithmetic shift: the round-half-up
+    # The requant stage's shift is a plain arithmetic shift: the round-half-up
     # constant (2^(shift-1), when shift>0) is folded into the baked bias codes
     # (weightpack.fold_requant_constants), one add instead of an add-then-add.
     # package.py's own TRN pre-adjustment pre-subtracts that same half so it
@@ -464,9 +465,7 @@ def _gen_2op(tmp_path, shape, name, **extra):
 
 def test_two_operand_depth1_unpadded_boundary(tmp_path):
     # M=4 K=4 N=4, RF=1 -> fully-spatial (PE=SIMD=4, SF=NF=1, DEPTH=NF*SF=1): the
-    # single-tile dynamic_load_2op shim now serves this depth too (the old
-    # register-form grid shim is gone -- see the "Cleanup: collapse 2-op to a single
-    # dynamic_load_2op tile" plan). No padding needed at all, so the boundary widths
+    # A single dynamic_load_2op tile serves every depth, including DEPTH==1. No padding needed at all, so the boundary widths
     # are unpadded -- exactly the geometry mha_tiny's QK^T / A.V two-operand GEMMs
     # route through in practice.
     pkg = _gen_2op(tmp_path, (4, 4, 4), "gemm_2op_d1", reuse_factor=1)
@@ -476,7 +475,7 @@ def test_two_operand_depth1_unpadded_boundary(tmp_path):
     assert "input  wire [31:0] a_dout" in v    # K*AW = 4*8
     assert "input  wire [31:0] b_dout" in v    # N*WEIGHT_WIDTH = 4*8 (one B row/beat)
     assert "output wire [63:0] p_din" in v     # N*out_width = 4*16
-    assert "brow_reg" in v                     # the B loader gearbox lives in the shim
+    assert "brow_reg" in v                     # the B-beat hold/zero-pad stage lives in the shim
 
     top = (pkg / "gemm_2op_d1_top.cpp").read_text()
     assert "feed_a" in top and "feed_b" in top and "drain_c" in top   # one-beat copies, no repacking
@@ -490,8 +489,7 @@ def test_two_operand_depth1_unpadded_boundary(tmp_path):
 
 
 def test_two_operand_depth1_col_major_csim_matches_golden(tmp_path):
-    # Same geometry (DEPTH==1, SF=NF=1) but Mode B (col-major B) -- closes the RF=1
-    # Mode-B gap the DEPTH==1 port onto dynamic_load_2op was meant to close.
+    # Same geometry as above, Mode B (col-major B).
     pkg = _gen_2op(tmp_path, (4, 4, 4), "gemm_2op_d1b", reuse_factor=1,
                    second_operand_row_major=False)
     v = (pkg / "gemm_2op_d1b_core.v").read_text()
@@ -522,7 +520,7 @@ from targets.mvau import geometry as _geom_check  # noqa: E402
 
 def _csim_check_2op(tmp_path, pkg, name):
     import subprocess
-    vitis_inc = "/mnt/vault1/tools/AMD/Vitis_HLS/2024.1/include"
+    vitis_inc = os.path.join(os.environ.get("XILINX_HLS", ""), "include")
     if not Path(vitis_inc).is_dir():
         pytest.skip("Vitis HLS headers not available in this environment")
     exe = tmp_path / f"{name}_exe"

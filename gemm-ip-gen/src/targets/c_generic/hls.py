@@ -1,6 +1,6 @@
 """C++ emitters for the `c-generic` behavioral-HLS GEMM target (tool: Catapult).
 
-The Catapult twin of ``targets/v-generic/hls.py``: same public API shape
+The Catapult counterpart of ``targets/v-generic/hls.py``: same public API shape
 (``combined_header`` / ``gemm_ip_header`` / ``config_header`` / ``bias_header`` /
 ``weights_header`` / ``top_cpp``), same four hls4ml-facing entry-point signatures
 (``nnet::gemm_array``, ``nnet::gemm_array_const_weights``, ``nnet::gemm_stream``,
@@ -13,7 +13,7 @@ Kernel body
 -----------
 Rather than re-deriving hls4ml's three reuse-factor regimes the way
 ``v-generic/hls.py`` does (transliterated into a bespoke ``gemm_row_resource`` core),
-this target copies ``nnet_dense_resource.h`` verbatim (its ``tree_sum_t`` and the
+this target adapts hls4ml's ``nnet_dense_resource.h`` (Apache-2.0; its ``tree_sum_t`` and the
 three ``dense_resource_rf_*`` regime functions plus the dispatcher) into a
 private namespace, ``c_generic_dense``, together with the small slice of
 ``nnet_common.h`` / ``nnet_mult.h`` it needs to compile standalone (``DIV_ROUNDUP``
@@ -26,15 +26,10 @@ dense kernel once per row) plus, for the two streaming entries, the
 
 Weight layout
 -------------
-``dense_resource``'s own index arithmetic (traced from the copied RF regime
-loops, not the module's prose) actually wants a flat ``weights[n_in*n_out]``
-array indexed **out-major**, ``n*n_in+k`` -- i.e. ``[n_out][n_in]`` flattened,
-the transpose of the naive row-major-by-input guess an earlier draft of this
-docstring made (the RF<=n_in loop's ``w_index`` walks the *whole* n_in block
-for a fixed ``out_index`` before advancing it, and the RF>n_in loop's
-``in_index = w_index % nin`` says the same thing: ``n_in`` is the
-fastest-varying component of the flat index, so ``n_out`` is the slower/outer
-one). For the *const-weight* entries the ROM is baked at emit time directly in
+``dense_resource`` indexes a flat ``weights[n_in*n_out]`` array out-major
+(``n*n_in+k``, i.e. ``[n_out][n_in]`` flattened): ``n_in`` is the
+fastest-varying component (``w_index`` walks the whole ``n_in`` block for a
+fixed ``out_index``, and ``in_index = w_index % nin``). For the *const-weight* entries the ROM is baked at emit time directly in
 that ``n*n_in+k`` layout -- ``weights_row_major`` only controls how the
 *incoming* ``weight_matrix`` argument is read while building the ROM literal,
 never a runtime transpose. For the *two-operand* entries (``gemm_array`` /
@@ -137,11 +132,7 @@ def ac_type(precision, default="ac_fixed<16,6,true>"):
     return default
 
 
-# Backward/forward-compatible alias matching v-generic/hls.py's private helper name.
-_ap_type = ac_type
-
-
-# ── Copied verbatim (pruned to what compiles standalone) from
+# ── Adapted from hls4ml's Apache-2.0 headers (reduced to what compiles standalone):
 # hls4ml-gemm/hls4ml/templates/catapult/nnet_utils/{nnet_common,nnet_mult,
 # nnet_dense_resource}.h, namespaced so it can never collide with hls4ml's own
 # copy of the same file when both trees are on the include path together. ─────
@@ -157,7 +148,7 @@ _DENSE_RESOURCE_BODY = r"""
 namespace c_generic_dense {
 
 namespace product {
-// Copied from hls4ml's nnet_mult.h (nnet::product::mult), pruned to the one
+// Adapted from hls4ml's nnet_mult.h (nnet::product::mult, Apache-2.0), pruned to the one
 // variant this kernel needs ('normal' product).
 template <class x_T, class w_T> class mult {
   public:
@@ -165,14 +156,14 @@ template <class x_T, class w_T> class mult {
 };
 } // namespace product
 
-// Copied from hls4ml's nnet_mult.h (nnet::cast), pruned to the plain-cast
+// Adapted from hls4ml's nnet_mult.h (nnet::cast, Apache-2.0), pruned to the plain-cast
 // overload (this kernel's data/weight types are never the 1-bit binary special
 // case that overload set exists for).
 template <class data_T, class res_T, typename CONFIG_T> inline res_T cast(typename CONFIG_T::accum_t x) {
     return (res_T)x;
 }
 
-// Copied verbatim from nnet_dense_resource.h.
+// Adapted from hls4ml's nnet_dense_resource.h (Apache-2.0).
 template <class T, int N> struct tree_sum_t {
     static T sum(const T *p) { return tree_sum_t<T, N / 2>::sum(p) + tree_sum_t<T, N - N / 2>::sum(p + N / 2); }
 };
@@ -429,15 +420,10 @@ void dense_resource(data_T data[CONFIG_T::n_in], res_T res[CONFIG_T::n_out],
 # field set (never a private ``dense_conf`` shape) so ONE set of entry points here
 # serves both the whole-model integration header (CONFIG_T is the writer's own
 # config) and this target's standalone self-test package (CONFIG_T is baked by
-# this module) -- earlier drafts of this file defined a separate nested
-# ``dense_conf``/``gemm_weight_rom()`` shape that only the self-baked struct had,
-# which left the whole-model header's ``gemm_stream<...,config25>`` etc. calls
-# instantiating against the writer's own struct and failing to compile (no
-# ``dense_conf`` member) -- fixed by converging on the writer's contract
-# everywhere. ``c_generic_bridge_conf<CONFIG_T>`` renames ``gemm_k``/``gemm_n`` to
+# this module). ``c_generic_bridge_conf<CONFIG_T>`` renames ``gemm_k``/``gemm_n`` to
 # ``dense_resource``'s own ``n_in``/``n_out`` naming (the one field pair the
 # contract does not share with hls4ml's own ``nnet::gemm_config``); everything
-# else is read off CONFIG_T directly. Mirrors v-generic/hls.py's
+# else is read off CONFIG_T directly. Same as v-generic/hls.py's
 # _GEMM_IP_COMBINED_FUNCS in shape: an einsum_dense-style row loop (unroll the
 # free M dimension, call the per-row dense kernel once per row) around
 # c_generic_dense::dense_resource, plus the nnet_dense_stream.h beat idiom for the
@@ -627,8 +613,8 @@ GemmStreamM:
 // on dense_resource's own internal ReuseLoop pragma, so nesting an outer
 // pipeline pragma around the call here would only mis-schedule it), then a
 // ResWrite pack loop (outer beat loop pipelined, inner pack unrolled). The row
-// (M) loop itself is a plain unpipelined loop -- never one pipeline pragma
-// spanning gather+kernel+pack the way an earlier draft of this emitter did.
+// (M) loop itself is a plain unpipelined loop; no pipeline pragma spans
+// gather+kernel+pack.
 template <class data_T, class res_T, typename CONFIG_T>
 void gemm_stream_const_weights(ac_channel<data_T> &data_stream, ac_channel<res_T> &res_stream) {
     static_assert(CONFIG_T::gemm_k % data_T::size == 0, "gemm_k must be a whole number of input beats.");
@@ -856,7 +842,7 @@ def _item_config(item, default_gemm_ip_id=0):
 def combined_header(items=None):
     """The whole-model integration header (``gemm_ip_combined.h``): per-id
     ``CONFIG_T`` structs (shape/precision/ROM) plus the four shared entry-point
-    templates, mirroring ``v-generic/hls.py``'s ``combined_header()`` in shape.
+    templates, same in shape as ``v-generic/hls.py``'s ``combined_header()``.
     """
     items = items or []
     config_blocks = []
@@ -899,7 +885,7 @@ def combined_header(items=None):
 
 
 def kernel_header(name):
-    """The shared kernel-only header: the copied ``dense_resource`` body plus
+    """The shared kernel-only header: the adapted ``dense_resource`` body plus
     the four entry-point templates, with NO per-layer ``CONFIG_T`` struct (that
     lives in ``config_header()``'s ``{name}_config.h``, which needs this
     file's ``c_generic_dense`` namespace already declared -- so package.py
@@ -926,7 +912,7 @@ def gemm_ip_header(name, m, k, n, reuse_factor=1, weight_matrix=None, bias_value
                    accum_precision=None, weights_in_core=None):
     """Standalone single-layer package header: one ``CONFIG_T`` + the four
     entry points, self-contained (no dependency on any other file this target
-    emits). Mirrors ``v-generic/hls.py``'s ``gemm_ip_header()``.
+    emits). Same as ``v-generic/hls.py``'s ``gemm_ip_header()``.
     """
     if weights_in_core is None:
         weights_in_core = weight_matrix is not None
@@ -943,7 +929,7 @@ def gemm_ip_header(name, m, k, n, reuse_factor=1, weight_matrix=None, bias_value
 
 
 # ── Per-shape helper headers (config/bias/weights split files), matching
-# v-generic/hls.py's package-file shape for callers (e.g. package.py, step 4)
+# v-generic/hls.py's package-file shape for callers (e.g. package.py)
 # that want the config/bias/weight ROM as separate includes rather than the
 # single combined_header()/gemm_ip_header() blob above. ───────────────────────
 
@@ -1064,7 +1050,7 @@ template <typename T, unsigned N> struct array {
 
 def top_cpp(name, m, k, n, interface="array", weights_in_core=False):
     """The Catapult synthesis top (``#pragma hls_design top``) that calls the
-    chosen entry point. Mirrors v-generic/hls.py's ``top_cpp`` shape.
+    chosen entry point. Same shape as v-generic/hls.py's ``top_cpp``.
 
     The four entry points in ``_GEMM_IP_COMBINED_FUNCS`` take *beat* types
     (``a_row_T``/``b_col_T``/``res_row_T`` exposing ``::size`` /

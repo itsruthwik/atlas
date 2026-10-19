@@ -47,7 +47,7 @@ def test_runtime_b_entry_reads_column_major_beats():
     assert "static_assert(b_T::size == 16" in header
     assert "ac_int<128, false>" in header  # k*8 = 128-bit b_beat port
     assert "b_stream.read()" in header
-    # No native-tile repack buffer anymore -- raw beat passed straight to ccore.
+    # Raw beat is passed straight to ccore (no repack buffer).
     assert "b_native[" not in header
     assert "B_raw[" not in header
 

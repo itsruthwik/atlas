@@ -1,6 +1,6 @@
 """mvau RTL emission: the thin shim around FINN's ``mvu_vvu_axi``.
 
-Generalizes a cosim-validated single-tile spike. One shim = one MVU tile: it
+One shim = one MVU tile: it
 instantiates ``mvu_vvu_axi`` with the tile's folding parameters
 and adapts the FINN AXIS interface to the Vitis-HLS RTL-blackbox contract:
 
@@ -11,7 +11,7 @@ and adapts the FINN AXIS interface to the Vitis-HLS RTL-blackbox contract:
     -- AXIS ``TVALID/TREADY`` bind directly to ap_fifo ``empty_n/read`` & ``full_n/write``
 
 The module name MUST equal the JSON ``c_function_name`` -- Vitis instantiates the
-blackbox by the C function name, not ``rtl_top_module_name`` (learned in cosim).
+blackbox by the C function name, not ``rtl_top_module_name``.
 
 Self-contained (only ``geometry`` as a sibling import).
 """
@@ -46,7 +46,7 @@ def _requant_lanes(t, n_lanes, raw_exprs, const_lists, reg_prefix, nf_cnt_expr="
 
     ``raw_exprs[i]`` is either one Verilog expression (a signed ``ACCU_WIDTH``-bit
     value, k_tiles==1) or a list of such expressions to sum first (k_tiles>1,
-    mirrors the C twin's raw += loop order).
+    same order as the C twin's raw += loop).
 
     ``const_lists`` (or None) is per PHYSICAL lane, not per logical output column:
     ``const_lists[i]`` is the list of folded bias+round constants (see
@@ -95,7 +95,7 @@ def _requant_lanes(t, n_lanes, raw_exprs, const_lists, reg_prefix, nf_cnt_expr="
                 # case keyed off nf_cnt reads X for the entire nf_cnt==0 phase of
                 # the very first output beat. A continuous assign indexing an
                 # `initial`-populated array does not have this gap (same pattern
-                # proven by the old bias ROM this replaces).
+                # the same pattern the bias ROM uses).
                 romname = f"{reg}_c_rom"
                 cname = f"{reg}_c"
                 rom_lines = "\n".join(f"        {romname}[{nf}] = {_lit(c)};"
@@ -109,7 +109,7 @@ def _requant_lanes(t, n_lanes, raw_exprs, const_lists, reg_prefix, nf_cnt_expr="
         reg_names.append(reg)
         lines.append(f"    wire signed [{biased_w - 1}:0] {reg}_biased = {biased};")
         # The round-half-up constant is already folded into `consts` (see
-        # fold_requant_constants), so shifting is now a plain arithmetic shift --
+        # fold_requant_constants), so shifting is a plain arithmetic shift --
         # no separate round-add stage.
         if shift > 0:
             shifted = f"({reg}_biased >>> {shift})"
@@ -144,7 +144,7 @@ def generate_shim(shape, module_name="mvau_core", force_behavioral=True,
     all tiles and a per-lane requantize stage (bias add, shift + round-half-up +
     wrap) narrows each tile's raw ``PE*ACCU_WIDTH`` output to ``PE*out_width``
     before the tiles concatenate into one result beat (tile ``i`` occupies
-    ``[i*PB +: PB]``, ``PB`` now the narrow per-tile width). ``init_file`` is a
+    ``[i*PB +: PB]``, ``PB`` the narrow per-tile width). ``init_file`` is a
     single-tile shorthand for ``init_files=[init_file]``.
 
     ``weights_in_core`` is accepted for caller compatibility and must be True
@@ -194,10 +194,10 @@ def _nf_counter(nf, reg_name="nf_cnt", advance_cond="p_write", split=False):
         return max(1, (n - 1).bit_length())
     decl = f"    reg [{_w(nf) - 1}:0] {reg_name} = 0;   // which of the {nf} per-vector column blocks is on the beat\n"
     # Self-wrapping purely off *advance_cond* (a real output-side transfer): with the
-    # decoupled handshake, ap_ready is now an input-side event (fires when the current
+    # decoupled handshake, ap_ready is an input-side event (fires when the current
     # node's LAST input beat is taken, which can be cycles ahead of -- or, with enough
-    # inflight headroom, even after -- this node's output phase finishes), so it is no
-    # longer a valid moment to zero this output-phase counter. Every {nf} accepted
+    # inflight headroom, even after -- this node's output phase finishes), so it is not
+    # a valid moment to zero this output-phase counter. Every {nf} accepted
     # output beats already brings it back to 0 on its own.
     always_block = f"""    always @(posedge ap_clk) begin
         if (ap_rst) {reg_name} <= 0;
@@ -391,11 +391,11 @@ def _generate_kt_shim(t, module_name, fb, wbits, abits, pbits, init_files, n_til
     row per beat) and ``p_din`` is ``raw_n*out_width`` bits (no PE/NF padding, no N-tile pad
     tail). ALL K-padding (zero-fill to the grid's total ``k_pad`` = MW_tile*k_tiles) and the
     SF_tile-way SIMD fan-out (one per-K-tile SIMD-wide slice per cycle, broadcast identically
-    to every N-slice) now happen in an ``arow_reg`` shift register here, exactly mirroring
+    to every N-slice) happen in an ``arow_reg`` shift register here, exactly as on
     ``_generate_ws_shim``'s activation side -- the only difference is each of the ``k_tiles``
     slices routes to a *different* physical tile's lane instead of the single tile's lane.
     Per output column, the ``k_tiles`` raw partials are summed, bias-added, and
-    shift/round-half-up/wrapped to ``out_width`` (mirrors the C twin's raw += loop order);
+    shift/round-half-up/wrapped to ``out_width`` (same order as the C twin's raw += loop);
     the ``NF`` per-vector beats and ``n_tiles`` N-slices latch into one ``orow_reg`` exactly as
     in ``_generate_ws_shim``, so the beat this shim emits is one unpadded ``N*out_width`` row,
     once per external vector. Reduces to the pure K-tiled shim at n_tiles=1."""
@@ -630,8 +630,8 @@ def generate_two_operand_shim(shape, module_name="mvau_core", force_behavioral=T
       * ``b_dout`` is one raw B row (Mode A: ``N*WEIGHT_WIDTH``, K beats/node) or one
         raw B column (Mode B: ``K*WEIGHT_WIDTH``, N beats/node) per beat. A ``brow_reg``
         holds the one arriving wide beat and feeds it straight to the loader as ONE
-        beat (``dynamic_load_2op`` now takes a whole row/column per cycle, so there
-        is no narrow sub-beat gearbox left to drain); the K-pad rows (Mode A) /
+        beat (``dynamic_load_2op`` takes a whole row/column per cycle, so there
+        is no narrow sub-beat gearbox); the K-pad rows (Mode A) /
         K-pad lanes (Mode B) are zero-filled here without a stream read. B loading
         is never gated by ``ap_start``, so the loader's spare bank fills as soon as
         the next node's B arrives.
@@ -672,8 +672,8 @@ def generate_two_operand_shim(shape, module_name="mvau_core", force_behavioral=T
     ABR, PBR = ports["a"], ports["p"]
     APAD = KPAD * AW
     # B: one raw row (Mode A) / column (Mode B) per beat.
-    # SLOTS = the loader's beats/node (one whole row/column per beat, no sub-beat
-    # gearbox): k_pad row-slots in Mode A, n column-slots in Mode B.
+    # SLOTS = the loader's beats/node (one whole row/column per beat):
+    # k_pad row-slots in Mode A, n column-slots in Mode B.
     if mode == 0:
         WROW, SLOTS = N, KPAD
         REAL_SLOTS = K
@@ -926,9 +926,9 @@ def _generate_ws_shim(t, module_name, fb, wbits, abits, pbits, init_files, n_til
     N-tile-pad tail columns). All K-padding (zero-fill up to ``k_pad`` and the
     SF-way fan-out into one SIMD-wide beat/cycle) and N-padding/stitching
     (dropping each tile's pad tail columns and concatenating the ``n_tiles``
-    slices) now happen in this wrapper, in an ``arow_reg``/``orow_reg`` shift
-    register pair, instead of in the HLS-side glue (see ``package.py``'s
-    ``_gemm_ip_header``, now a pure bit-reinterpretation with no cycles of its
+    slices) happen in this wrapper, in an ``arow_reg``/``orow_reg`` shift
+    register pair, not in the HLS-side glue (``package.py``'s
+    ``_gemm_ip_header`` is a pure bit-reinterpretation with no cycles of its
     own). ``raw_k``/``raw_n`` default to the padded widths (no-op) for any
     caller that does not supply them.
 
@@ -944,8 +944,7 @@ def _generate_ws_shim(t, module_name, fb, wbits, abits, pbits, init_files, n_til
         latch into one ``orow_reg`` (this cycle's last-``NF`` lanes bypass the
         register and read the live combinational requant value, since ``p_din``
         must be valid the same cycle ``p_write`` fires); ``p_write`` fires once
-        per external row, on the last of the ``NF`` beats. Generalizes a
-        cosim-PASS weight-stationary spike."""
+        per external row, on the last of the ``NF`` beats."""
     if not init_files or any(not f for f in init_files):
         raise ValueError("weight-stationary shim requires an init_file per tile "
                          "(memstream $readmemh path)")

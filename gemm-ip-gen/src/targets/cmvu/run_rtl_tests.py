@@ -30,9 +30,8 @@ GEN_DIR = Path(__file__).resolve().parent / "tb" / "generated"
 # (m, k, n, kfold, nfold, shift, bias, width, rnd). ``width`` is the effective
 # result width W: the physical max (32) unless the case exercises a narrower
 # lane (the block slices each RESULT_WIDTH lane down to W). ``rnd`` selects
-# whether a case's bias word carries the round-half-up constant (RND,
-# default -- matches the block's historical default before rounding moved
-# into the bias) or not (TRN, a plain floor with no rounding constant).
+# whether a case's bias word carries the round-half-up constant (RND, the
+# default) or not (TRN: plain floor).
 DEFAULT_CASES = [
     (4, 4, 8, 1, 1, 0, False, 32, True),   # single 4x8 tile
     (4, 8, 8, 2, 1, 3, True, 32, True),    # temporal K

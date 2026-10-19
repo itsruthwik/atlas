@@ -1,10 +1,9 @@
-int_sop_accum_4.sv is the hard-block owner's behavioral model of the Agilex VP-DSP
-9x9 Sum-of-4 mode with the accumulator / chainout-adder layer (Intel docs 683037 /
-813968, sections 3.1.2, 5.6.1, 2.1.7). It is the sop4 hard block.
+int_sop_accum_4.sv is a behavioral model of the Agilex VP-DSP 9x9 Sum-of-4 mode
+with the accumulator / chainout-adder layer (Intel docs 683037 / 813968, sections
+3.1.2, 5.6.1, 2.1.7). It is the sop4 hard block.
 
-Copied verbatim on 2026-10-05:
+Vendored unmodified:
   sha256 621f5c4f31f64a977c2e011233fbeb0bf01fe4940081e7ecd5ed8694df08360b
 
-Do not edit it here. The block belongs to its owner; every adaptation lives in the
-generated wrapper (rtl.py). Re-copy it, and update this file, when the owner revises
-the model.
+Do not edit it here; adaptations live in the generated wrapper (rtl.py).
+Re-vendor it, and update the hash above, if the model is revised.

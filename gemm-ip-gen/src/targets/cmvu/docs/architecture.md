@@ -12,9 +12,7 @@ This page is the specification the RTL implements; the testbenches prove the RTL
 For integration procedures and cycle-level load/switch examples, see the
 [Mode 1 user guide](mode_1_user_guide.md).
 
-> **Version scope (v1.1):** this specification covers the single-mode Mode-1 block
-> (`cmvu_mode1`, inner-product / adder-tree) only. Mode 2 (outer-product) and the unified
-> dual-mode `cmvu` were removed in v1.1 and live on only in the frozen `v1.0` branch.
+> This specification covers the single-mode Mode-1 block (`cmvu_mode1`, inner-product / adder-tree) only.
 
 ## 1. Function and dimensions
 
@@ -246,7 +244,7 @@ sum = local_partial + cascade_term + acc_term
   → cascade_out ← sum            (always, for further chaining; full int32, un-requantized; holds
                                   across invalid cycles — see §5)
   → acc_reg     ← sum
-  → y_out       ← requant(sum)   (every valid pass; round→shift→wrap-to-W→sign-extend per §2, bypassable)
+  → y_out       ← requant(sum)   (every valid pass; shift→wrap-to-W→sign-extend per §2, bypassable)
 ```
 
 Three inputs let a single block reduce contraction terms across **space and time simultaneously**. The
@@ -264,7 +262,7 @@ input**: it is delayed through the same matched register chain that carries `{ac
 to the reduce node (§8), so it arrives aligned with `acc_first` without adding a pipeline stage — `L` and
 `II` are unaffected. **Composition caveat:** in a cascade or spatial array of blocks, bias must be applied
 at exactly one block in the chain (double-adding it at every block would multiply it by the tile count) —
-the reference array wrapper (§7) ties every block's `bias_in` to `0`; per-block bias composition across a
+a wrapper that composes several blocks (see `rtl.py`, §7) must apply it once; per-block bias composition across a
 spatial array is deferred beyond this specification.
 
 **Accumulator** (single running register per output lane):
@@ -311,8 +309,8 @@ is skewed by `h_b + h_c` cycles and its output appears at `L + h_b + h_c`.
 
 **Composition-layer signals — no block-level broadcast port.** The block itself (`cmvu`/`cmvu_mode1`) has
 **no `x_bcast_in`/`x_bcast_out` pins** (§8) — spatial-N delivery is realized entirely by the **wrapper**
-that instantiates multiple blocks, not by a port the block exposes. In the reference wrapper
-(`cmvu_array`), this is a fully internal register chain: one shared external activation bus enters the
+that instantiates multiple blocks, not by a port the block exposes. In the generated wrapper
+(`rtl.py`), this is a fully internal register chain: one shared external activation bus enters the
 wrapper, is skewed per cascade-column by the alignment chain above, and is then forwarded down each
 column's row of blocks by one `cmvu_regbank` hop per row (the same registered-forward-chain mechanism
 described above, just internal to the wrapper rather than crossing an inter-block pin). A different
@@ -336,8 +334,7 @@ for every issued pass; a group completes every `num_K` cycles and a full vector 
 `num_K × num_N` cycles. Same-slot launch gap is at least one cycle, and back-to-back K passes
 and group boundaries are permitted. `y_valid` accompanies every valid pass, including intermediate
 partials. `done` is delayed `acc_last`, so it marks each completed group, not a whole vector.
-No ready/backpressure behavior is provided, and no `start`/frame marker exists (`start` and `mode`
-were removed from `cmvu_mode1` on 2026-09-17; the removed unified block is gone in v1.1).
+No ready/backpressure behavior is provided, and no `start`/frame marker exists.
 
 - **Contract:** `valid` + **fixed latency**, no `ready`/backpressure. `y_valid` is `valid` delayed by `L`.
 - **Framing:** `acc_first` initializes a group and `acc_last` marks its final K pass;
@@ -382,16 +379,16 @@ primitive defaults to 64 slots (32/bank, §4); the V1 Mode-1 instantiation uses 
 around one or more `cmvu_mode1` instances), not as an interface the block exposes. See the composition-layer
 note at the end of §7.
 
-**Per-block primitive.** `cmvu_mode1.sv` is the standalone RTL model of the table above and serves as
-`cmvu_array`'s per-block primitive (§7).
+**Per-block primitive.** `cmvu_mode1.sv` is the standalone RTL model of the table above and is the per-block primitive
+that a wrapper composing several blocks instantiates (§7).
 
 **`bias_in`.** In: `n × BIAS_WIDTH` =
 256 b (`BIAS_WIDTH = 32`) — one signed int32 bias per output lane, at accumulator scale
 (`2^(in_frac + w_frac)`, lane `j` at
 `bias_in[j*BIAS_WIDTH +: BIAS_WIDTH]`), sign-extended to `ACC_WIDTH` at the reduce node and consumed
 at `acc_first` per §6's first-class bias inject. It is a feed-forward side input carried to the reduce
-node through a matched delay chain (mirroring the `{acc_last, acc_first}` side-band above), so it
-needs no `L`/`II` change. `cmvu_array` (§7) ties every block's `bias_in` to `0` — bias composition across
+node through a matched delay chain (like the `{acc_last, acc_first}` side-band above), so it
+needs no `L`/`II` change. A wrapper that composes several blocks (see `rtl.py`) does not distribute `bias_in` across blocks — bias composition across
 a spatial array is deferred beyond this specification (§6).
 
 ## 9. Datapath diagram
@@ -475,38 +472,26 @@ The reference RTL resets the register bank, but `acc_first` is mandatory per gro
 - `done` and completion are **per-block**; system-level "all-tiles-done" aggregation across a tiled/cascaded
   array is the fabric's responsibility, out of scope for a single block.
 
-## 12. Support matrix, constraints & validation status
+## 12. Support matrix and constraints
 
-### Current standalone status (authoritative)
+### Standalone mechanisms
 
-| K folding | N folding | Standalone mechanism | Current evidence |
+| K folding | N folding | Standalone mechanism | Realization in the generated wrapper |
 |---|---|---|---|
-| spatial | spatial | cascade + broadcast wrapper | `cmvu_array` target in the full regression |
-| temporal | temporal | one lane accumulator, N-outer/K-inner replay | `cmvu_mode1_kfirst` target + perf Phase C (both in the full regression) |
-| spatial | temporal | cascade feeding K-first lane accumulation | exercised by `cmvu_gemv`'s combined tiled shapes (full regression) |
-| temporal | spatial | K-first lane accumulation + wrapper broadcast | exercised by `cmvu_gemv`'s combined tiled shapes (full regression) |
+| spatial | spatial | cascade + broadcast wrapper | `rtl.py` instantiates an `n_spatial` x `k_spatial` grid: K tiles cascade across the `k_spatial` columns and the activation is broadcast across the `n_spatial` rows |
+| temporal | temporal | one lane accumulator, N-outer/K-inner replay | the wrapper's sequencer replays the pass schedule into a single block's accumulator |
+| spatial | temporal | cascade feeding K-first lane accumulation | the wrapper cascades `k_spatial` blocks and the sequencer loops the N groups |
+| temporal | spatial | K-first lane accumulation + wrapper broadcast | the wrapper broadcasts to `n_spatial` blocks and the sequencer loops the K passes |
 
-`cmvu_mode1` is the standalone block; `cmvu_array` supplies spatial composition.
+`cmvu_mode1` is the standalone block; the generated wrapper (`rtl.py`) supplies spatial composition.
 
-**Regression status (2026-09-22).** `./run_tests_vcs.sh` passes all nine targets — `cmvu_mode1`,
-`cmvu_mode1_kfirst`, `cmvu_array`, `cmvu_sram`, `cmvu_load_formats`,
-`cmvu_sweep` (10 configs), `cmvu_perf`, `cmvu_edge`, `cmvu_gemv` — with exact arithmetic, exact
-per-bank latency, II laws, and the K-first group cadence checked cycle-by-cycle. `cmvu_edge` also sweeps
-the runtime effective width `out_w` (W = 1/7/8/15/16, run while lanes were 16 bits), checking the wrap-to-`W` + sign-extension
-invariants and the W=8 ↔ V1 int8 result. A Verilator 5.x build is
-also used as a second-opinion debug simulator (`run_tests.sh`); the `sweep` and `edge` targets are
-additionally cross-checked green under Verilator.
-
-**Synthesis status (2026-09-20).** The V1 Mode-1 RTL was taken through the full ASIC flow
-(DC synthesis → Innovus place-and-route → PT signoff → genlibdb, FreePDK45, 4.0 ns target) to
-signoff-clean GDS: setup WNS +0.315 ns, hold WNS +0.065 ns, no violations. See
-`asic-work/cmvu-mode1/README.md` for the full result table and layout renders. (That physical result
-predates the int16 and int32 `y_out`/`out_w` changes; the flow has not been re-run for it.)
+Each combination is realized by the generated wrapper (`rtl.py`) as follows; the in-repo tests
+(`tests/test_cmvu_rtl.py`, `src/targets/cmvu/run_rtl_tests.py`, `src/targets/cmvu/run_catapult_tests.py`)
+exercise them.
 
 Caller obligations: assert `acc_first` on each group and `acc_last` only on its final valid K pass;
 drive `out_w` with each valid frame (`RESULT_WIDTH−1` for full width);
 `y_valid` marks every pass and delayed `done` marks each group; keep launch gap at least one cycle;
 replay the K-slice activation set per group; avoid active tile read/write collisions; align cascade at
 the reduce node; and size int32 temporal headroom for the workload.
-No dynamic ready/backpressure or broader wrapper changes are in scope. The 8-tile DC baseline is preserved
-in `asic-work/cmvu-mode1/snap-8tiles/` for reference.
+No dynamic ready/backpressure is provided.

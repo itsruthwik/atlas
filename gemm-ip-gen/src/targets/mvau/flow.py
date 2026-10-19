@@ -1,16 +1,13 @@
-"""mvau target: FINN's RTL MVU (mvu_vvu_axi + mvu_vvu_8sx9_dsp58) blackboxed into
-a Vitis HLS dataflow top.
+"""mvau target: DSP58 dot-product-mode matrix-vector unit (vendored FINN
+mvu_vvu_axi + mvu_vvu_8sx9_dsp58), packaged as a Vitis RTL-blackbox GEMM IP.
 
-Tool: Vitis HLS. The DSP-dense counterpart to the soft-logic ``v-generic`` Vitis
-target, and the Vitis analogue of Catapult's ``tensor_slice``. Delegates the
+Tool: Vitis HLS. Hard-block (DSP58) target for Vitis; the soft-logic alternative
+is the ``v-generic`` target. Delegates the
 Target contract to sibling modules: ``geometry`` (ReuseFactor/fold_axis ->
 (PE, SIMD) resolution), ``rtl`` (wrapper fill + shim), ``golden`` (C twin +
 testbench), ``package`` (the blackbox package: JSON + dataflow top + drain +
 run_vitis.tcl). The vendored FINN RTL lives in ``rtl_static/`` (see
 FINN_COMMIT.txt).
-
-Interface, shim and packaging are validated end-to-end on Vitis 2025.2
-(cosim PASS).
 """
 
 from pathlib import Path
@@ -20,10 +17,6 @@ from . import geometry as _geom
 
 #: The vendored FINN static RTL compiled alongside every generated wrapper/shim.
 RTL_STATIC = Path(__file__).resolve().parent / "rtl_static"
-STATIC_SOURCES = [
-    "mvu_vvu_axi.sv", "replay_buffer.sv", "memstream.sv",
-    "mvu_pkg.sv", "mvu.sv", "add_multi.sv", "mvu_vvu_8sx9_dsp58.sv",
-]
 
 
 def _normalize_mvau_items(cfg):
@@ -67,7 +60,7 @@ def _normalize_mvau_items(cfg):
             # in as a compile-time constant (static array) when has_bias is True.
             # Pre-has_bias manifests (field absent entirely) fall back to "does the
             # given bias look real" rather than a hardcoded True -- see package.py's
-            # generate_mvau_pkg and status.md (has_bias-from-tensor).
+            # generate_mvau_pkg.
             "has_bias": bool(it.get("has_bias", it.get("bias") is not None and any(it.get("bias")))),
             "bias": it.get("bias"),
             # Two-operand (runtime-B) nodes: B beat order. Absent for const_weights items.
@@ -158,7 +151,7 @@ class MvauTarget(Target):
         missing = [f for f in required
                    if not (pkg / f).is_file() or (pkg / f).stat().st_size == 0]
         # vendored static RTL must be present too
-        rtl_missing = [s for s in STATIC_SOURCES if not (pkg / "rtl_static" / s).is_file()]
+        rtl_missing = [s for s in _package()._STATIC_SOURCES if not (pkg / "rtl_static" / s).is_file()]
         if missing or rtl_missing:
             raise RuntimeError(
                 f"{name}: package incomplete, missing/empty: {missing + rtl_missing}")

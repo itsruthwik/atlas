@@ -3,7 +3,7 @@
 RTL-level test for the tensor-slice GEMM wrapper.
 
 For a spread of GEMM sizes (tiled and non-8-multiple), this generates the
-behavioral combined-core wrapper RTL (``rtl``) and a
+structural combined-core wrapper RTL (``rtl``) and a
 self-checking testbench (``golden``), writes them under
 ``tb/generated/``, then compiles + runs each with Icarus Verilog and checks the
 testbench's ``ALL_PASS`` marker.
@@ -39,8 +39,7 @@ GEN_DIR = HERE / "tb" / "generated"
 
 # A spread of shapes: single-tile, multi-row-tile, multi-col-tile, multi-tile,
 # multi-K-chunk, and non-8-multiple tails. Each case is (m, k, n, rf); rf=None
-# means "rf = k_chunks", i.e. today's chunked endpoint (k_spatial=1) -- the
-# original 10 shapes, unchanged generator path. The extra cases below exercise
+# means "rf = k_chunks", i.e. the chunked endpoint (k_spatial=1). The extra cases below exercise
 # the general ReuseFactor fold: (8,24,8,2)/(9,17,10,2)/(16,40,16,2) are
 # multi-pass K-spatial (9x17x10 pads its last pass); (8,16,8,1) and
 # (24,16,8,1) legalize to full-K (rf=1 -> k_spatial=k_chunks); (16,40,16,5)
@@ -66,7 +65,7 @@ DEFAULT_CASES = [
 ]
 DEFAULT_SEEDS = [1, 7, 42]
 
-# Weight-stationary (const-weight ROM) cases, m > n: the ROM now holds only
+# Weight-stationary (const-weight ROM) cases, m > n: the ROM holds only
 # passes*n entries (see gemm_ip/weights.py + rtl.py _weight_rom_block), so beats
 # t >= n of each pass — which only exist here because input_beats = max(m,n) = m
 # > n — must read back zero via the beat_ctr/rom_base mux. One rf=1 (full-K, one
@@ -81,8 +80,7 @@ ROM_CASES = [
 # back-to-back multi-frame mode (back2back=True, num_vectors=m_passes) is the
 # regression hook -- it feeds m_passes distinct frames of M_g rows each and
 # checks every output row against golden in frame order, exactly how the
-# wrapper RUN loop replays the same rf=1 core (confirmed by standalone probing
-# of the RTL). (9,17,10,2) pads the last pass; (16,40,16,2)
+# wrapper RUN loop replays the same rf=1 core. (9,17,10,2) pads the last pass; (16,40,16,2)
 # is an exact-division fold; (8,16,8,1) is the RF=1 (m_passes=1, single-frame)
 # identity case; (16,40,16,5) drives RF to its grid_rows bound (5 -> legalizes
 # down since grid_rows(16)=2).
@@ -119,24 +117,22 @@ FOLD_N_CASES = [
 # real row-tile); n=40 (grid_cols=5) with rf_n=3 legalizes to cg=2
 # col-tiles/group, n_passes=3 (also ragged). m_passes*n_passes = 9 frames,
 # neither axis an exact division -- exercises the A-slice-keyed-on-mg
-# composition and grp_ctr cycling well past n_passes (today only ever tested
-# at exactly n_passes frames).
+# composition and grp_ctr cycling well past n_passes.
 COMBINED_CASES = [
     (33, 17, 40, 3, 3),
 ]
 
-# Combined M+K and M+K+N fold regression (5b-ii/iii): (m, k, n, rf_m, rf_k, rf_n).
+# Combined M+K and M+K+N fold regression: (m, k, n, rf_m, rf_k, rf_n).
 # rf_k folds K (k_spatial<k_chunks, i.e. multi-pass K-in-time) SIMULTANEOUSLY
 # with M (and, for the M+K+N case, N too) via run_case's generalized "mn"
-# combined mode (rf as a 3-tuple). Per 5a, K-pass handling is a WITHIN-frame
+# combined mode (rf as a 3-tuple). K-pass handling is a WITHIN-frame
 # loop in the per-group core (generate_k_spatial_combined_core_verilog),
 # orthogonal to which axes fold the frame count, so composing it with M/N
-# needed no rtl.py change -- only relaxing run_case's k_spatial=k_chunks
-# hardcode on the "mn" path.
+# only requires run_case to not pin k_spatial=k_chunks on the "mn" path.
 #
 # (33, 17, 40, 3, ..., 1): M+K only (rf_n=1 -> n_passes=1, single N group).
 # m=33/rf_m=3 is the same ragged M-fold as COMBINED_CASES (mg=2, m_passes=3,
-# last mg block only 1 real row-tile); k=17/rf_k=2 mirrors DEFAULT_CASES'
+# last mg block only 1 real row-tile); k=17/rf_k=2 matches DEFAULT_CASES'
 # (9,17,10,2) multi-pass K-spatial case (k_chunks=3, rf=2 pads the last pass).
 # (33, 17, 40, 3, 2, 3): same M and K fold, PLUS rf_n=3 (n=40 -> cg=2,
 # n_passes=3, also ragged, same as COMBINED_CASES) -- all three axes folded
@@ -153,10 +149,9 @@ def _run(cmd):
     return subprocess.run(cmd, text=True, capture_output=True)
 
 
-# Single-branch RTL: every generated core is the structural wrapper, so each
-# iverilog compile links the tensor_slice_int8_atlas black-box model with
-# -DSYNTHESIS. Resolved next to this file (clone tree) or under the sandbox
-# final/ dir (vendor tree).
+# Every generated core is the structural wrapper, so each iverilog compile
+# links the tensor_slice_int8_atlas black-box model with -DSYNTHESIS.
+# Resolved next to this file, or under a final/ directory further up the tree.
 _MODEL_CANDIDATES = (
     HERE / "tensor_slice_int8_atlas.v",
     HERE.parents[3] / "final" / "tensor_slice_int8_atlas.v",
@@ -168,8 +163,8 @@ def _compile(out_path, tb_path, rtl_path):
     """Compile one TB + structural core + black-box model (single-branch)."""
     if MODEL is None:
         raise FileNotFoundError(
-            "tensor_slice_int8_atlas.v not found next to run_rtl_tests.py nor under "
-            "ts-rtl-work/final/; cannot link the structural black-box model."
+            "tensor_slice_int8_atlas.v not found next to run_rtl_tests.py; "
+            "cannot link the structural black-box model."
         )
     return _run(["iverilog", "-g2012", "-DSYNTHESIS", "-o", str(out_path),
                  str(tb_path), str(rtl_path), str(MODEL)])
@@ -196,8 +191,8 @@ REQUANT_CASES = [
 
 def run_requant_case(label, m, k, n, k_spatial, s1, s2, out_width, bias_codes, seed=1):
     """Generate a core pinned to explicit (s1, s2, out_width, bias_codes) and
-    check it against golden.two_stage_reference (the folded, phase-1 sim
-    golden -- see golden.py). Returns (ok, log).
+    check it against golden.two_stage_reference (the folded golden -- see
+    golden.py). Returns (ok, log).
     """
     stem = f"requant_{label}"
     mod = f"{stem}_wrapper"
@@ -205,7 +200,7 @@ def run_requant_case(label, m, k, n, k_spatial, s1, s2, out_width, bias_codes, s
     tb_path = GEN_DIR / f"tb_{stem}.v"
     out_path = GEN_DIR / f"{stem}.out"
 
-    # Bias is compile-time now (decision 4): pass the SAME bias_codes to the
+    # Bias is a compile-time constant: pass the SAME bias_codes to the
     # RTL generator (baked as a ROM) and to golden's TB generator (its
     # reference model), so the DUT and the checker agree on one fixed bias.
     if k_spatial == 1:
@@ -233,7 +228,7 @@ def run_requant_case(label, m, k, n, k_spatial, s1, s2, out_width, bias_codes, s
 
 
 # Real Catapult ``*_gemm_ip_stream_buffered_b`` protocol regression
-# (modeled on the gemm_mha_aV_h0 av_pkg_tb). _gen_catapult_tb's
+# _gen_catapult_tb's
 # sequential/back2back templates drive a_rows/b_cols together every beat --
 # which turns out to be EXACTLY the same per-cycle cadence the real
 # wrapper's RUN loop uses (weight_cols is a plain array pre-buffered by
@@ -423,7 +418,7 @@ endmodule
 
 
 def measure_s1_delta(label, m, k, n, s1, s2, out_width, bias_codes, seed=1, num_vectors=5):
-    """Measure the S1>0 double-rounding delta (decision 7): max |two_stage -
+    """Measure the S1>0 double-rounding delta: max |two_stage -
     single_round| over a few random vectors, in output LSBs."""
     import numpy as np
     from .golden import _random_matrices, two_stage_reference, single_round_reference
@@ -480,7 +475,7 @@ def run_case(m, k, n, seed, rf=None, weights_in_core=False, fold_axis="k",
         # via the same fold-M/fold-N geometry the single-axis paths use; K is
         # legalized via the same K-partition geometry the plain fold_axis="k"
         # path uses (resolve_reuse_factor). Core is sized for ONE (mg, ng) tile
-        # (K folding is a WITHIN-frame pass loop in the per-group core, per 5a
+        # (K folding is a WITHIN-frame pass loop in the per-group core
         # -- orthogonal to which axes fold the frame count); TB feeds
         # m_passes*n_passes frames, A-slice keyed on mg = frame // n_passes.
         if isinstance(rf, tuple) and len(rf) == 3:
@@ -538,8 +533,8 @@ def run_case(m, k, n, seed, rf=None, weights_in_core=False, fold_axis="k",
         # Match the production flow's builder (package.py). When K also folds in
         # time (passes > 1) alongside N (n_passes > 1) -- the combined M/K/N fold
         # -- package.py bakes the ROM chunk-major/ng-minor via
-        # build_weight_rom_combined_fold (the layout the C csim, the sim-branch
-        # weight feeder, and the structural rom_addr all address). fold-N alone
+        # build_weight_rom_combined_fold (the layout the C csim
+        # and the structural rom_addr all address). fold-N alone
         # (passes == 1) keeps the group-major build_weight_rom_fold_n layout.
         passes = -(-_k_chunks(k) // k_spatial)
         if fold_axis == "mn" and n_passes > 1 and passes > 1:
@@ -651,7 +646,7 @@ def run(cases=None, seeds=None, keep=False):
                     print(log)
                     failures.append(tag)
 
-    # Combined M+N fold regression (5b-i checkpoint): streamed-B and
+    # Combined M+N fold regression: streamed-B and
     # weight-stationary (ROM, exercises grp_ctr cycling past n_passes).
     for m, k, n, rf_m, rf_n in combined_cases:
         for seed in seeds:
@@ -664,7 +659,7 @@ def run(cases=None, seeds=None, keep=False):
                     print(log)
                     failures.append(tag)
 
-    # Combined M+K fold regression (5b-ii checkpoint): K folds (k_spatial <
+    # Combined M+K fold regression: K folds (k_spatial <
     # k_chunks) simultaneously with M, N single-pass (rf_n=1).
     for m, k, n, rf_m, rf_k, rf_n in combined_mk_cases:
         for seed in seeds:
@@ -677,7 +672,7 @@ def run(cases=None, seeds=None, keep=False):
                     print(log)
                     failures.append(tag)
 
-    # Combined M+K+N fold regression (5b-iii checkpoint): all three axes fold
+    # Combined M+K+N fold regression: all three axes fold
     # simultaneously.
     for m, k, n, rf_m, rf_k, rf_n in combined_mkn_cases:
         for seed in seeds:

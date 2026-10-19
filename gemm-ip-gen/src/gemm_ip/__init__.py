@@ -1,9 +1,9 @@
 """
-gemm-ip-gen — GEMM IP package generator for the Catapult HLS backend.
+gemm-ip-gen — GEMM IP package generator for FPGA hard-block targets (Catapult and Vitis HLS).
 
-Generates blackbox packages for the tensor-slice INT8 GEMM hardblock,
-including RTL wrappers, C API models, hls4ml-native adapters, and
-backend-specific build scripts.
+Generates GEMM IP packages (RTL cores or synthesizable C++, C models,
+hls4ml-native adapters, and tool-specific build scripts) for each registered
+target.
 """
 
 __version__ = "0.2.0"

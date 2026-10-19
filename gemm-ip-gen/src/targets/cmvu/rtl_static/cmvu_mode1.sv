@@ -21,11 +21,11 @@
 // all-present default) -- the depth of the local pipeline that produces tree_partial, which cascade_in is
 // added to combinationally at the reduce node.
 //
-// This increment (P1b) adds the accumulator buffer (docs section 6) and temporal-K folding
+// This block includes the accumulator buffer (docs section 6) and temporal-K folding
 // control (docs section 8): `acc_first`/`acc_last` framing and single-slot accumulation,
 // and the accbuf read-modify-write at the reduce node (acc_term). No multi-block
 // cascade/broadcast chaining logic beyond the plain cascade_in/cascade_out ports (section
-// 11.4). (`start`/`mode` ports removed 2026-09-17.)
+// 11.4).
 module cmvu_mode1 #(
     parameter int unsigned IN_WIDTH        = 8,
     parameter int unsigned COEF_WIDTH      = 8,
@@ -51,10 +51,8 @@ module cmvu_mode1 #(
     input  wire                          rst,
 
     input  wire                          valid,
-    // input  wire                       start,        // REMOVED 2026-09-17: no logic use
     input  wire                          acc_first,    // first K-pass touch (acc_term = bias_in lane)
     input  wire                          acc_last,     // final K-pass touch (marks emit/done)
-    // input  wire                       mode,         // REMOVED 2026-09-17: single-mode block; no logic use
     input  wire [K*IN_WIDTH-1:0]         a_in,         // activation slice, element i @ [i*IN_WIDTH +: IN_WIDTH]
     input  wire [B_IN_WIDTH-1:0]         b_in,         // row-major: N int8 in low bits; column-major: K int8 in low bits
     input  wire                          w_we,         // accepted weight-load beat
@@ -75,8 +73,8 @@ module cmvu_mode1 #(
     output wire                          y_valid,
     output wire                          done          // acc_last delayed by L (final-emit marker)
 );
-    // The tree has ceil(log2(K)) levels; this increment assumes K is a power of two (the V1
-    // reference grid, K=4, is). Generalizing to non-power-of-two K is out of scope here.
+    // The tree has ceil(log2(K)) levels; K must be a power of two.
+    // Generalizing to non-power-of-two K is out of scope here.
     localparam int unsigned TREE_LEVELS = $clog2(K);
 
     parameter bit [TREE_LEVELS-1:0] REG_TREE_PRESENT = {TREE_LEVELS{1'b1}};
@@ -233,13 +231,10 @@ module cmvu_mode1 #(
     // ---------------------------------------------------------------------
     // REG_IN: register the activation slice + runtime signedness flags.
     //
-    // REG_IN is now MANDATORY (not bypassable): cmvu_w_mem's read address is itself registered
-    // internally, so its data is valid one cycle after `tile_sel` is presented on the pin. REG_IN
-    // registering `a_in` by that same one cycle is what keeps the activation aligned with the
-    // weight tile at the multiply stage below -- `tile_sel` now drives the memory's read address
-    // DIRECTLY (no longer carried through REG_IN itself; the memory's own address register
-    // supplies the delay that used to be provided by carrying tile_sel through this bank). This
-    // adds no extra latency: REG_IN already existed on the datapath (L stays 6, see file header).
+    // REG_IN is mandatory: cmvu_w_mem's read address is registered internally, so tile data is
+    // valid one cycle after `tile_sel`; REG_IN delays `a_in` by the same cycle to keep it aligned
+    // with the weight tile at the multiply stage below. `tile_sel` drives the memory's read
+    // address directly. (L stays 6, see file header.)
     // ---------------------------------------------------------------------
     localparam int unsigned AIN_BITS = K * IN_WIDTH;
     localparam int unsigned REG_IN_W = AIN_BITS + 2;
@@ -402,8 +397,8 @@ module cmvu_mode1 #(
     // sum(REG_TREE_PRESENT[0..TREE_LEVELS-1]) (= 4 at the all-present default). That is exactly
     // the depth of the pipeline that produces tree_partial, so an upstream block's cascade_out
     // (available at its own L-1) needs only a further +1 cycle of input skew to align here --
-    // the 1-cycle cascade hop the architecture calls for (see cmvu_array.sv for the multi-block
-    // skew derivation).
+    // the 1-cycle cascade hop the architecture calls for (the generated wrapper in rtl.py applies
+    // this skew between cascade columns).
     // ---------------------------------------------------------------------
 
     // ---------------------------------------------------------------------
@@ -516,8 +511,7 @@ module cmvu_mode1 #(
     // then WRAP to the runtime effective width W = out_w+1 and sign-extend that W-bit value
     // into the full RESULT_WIDTH lane. See docs/architecture.md section 2.
     //
-    // No rounding happens in this block: the round-half-up adder and its ACC_WIDTH+1 guard bit
-    // are gone. Rounding is now the integrator's responsibility, folded into the 32-bit
+    // No rounding happens in this block. Rounding is the integrator's responsibility, folded into the 32-bit
     // `bias_in` (accumulator scale) on acc_first -- e.g. RND output adds 2^(shift_amt-1) into
     // the bias before this block ever sees it (see docs/architecture.md section 8 and the cmvu
     // generator's golden model). This one requant block therefore serves both RND and TRN

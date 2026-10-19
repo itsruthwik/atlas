@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # RTL-level test runner for the tensor-slice GEMM wrapper.
 #
-# Generates the behavioral wrapper RTL + a self-checking testbench for a spread
+# Generates the structural wrapper RTL + a self-checking testbench for a spread
 # of GEMM shapes and runs them under Icarus Verilog. Uses the repo venv, which
 # has the numpy the Python generators need. All arguments are forwarded to
 # run_rtl_tests.py (--cases, --seeds, --keep).

@@ -22,7 +22,7 @@ the tail's result are used.
 ## Knobs
 
 Per GEMM layer, in the ATLAS config (hls4ml's `ReuseFactor` is ignored; tensor_slice
-and mvau knobs are rejected):
+fold knobs are rejected):
 
 ```python
 'ATLASConfig': {

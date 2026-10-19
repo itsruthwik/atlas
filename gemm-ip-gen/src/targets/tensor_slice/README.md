@@ -8,7 +8,10 @@
 - `rtl.py`: generates Catapult RTL wrappers (structural-only combined core, one
   source of truth for simulation and synthesis)
 - `golden.py`: generates self-checking Verilog testbenches for both protocols
-- `geometry.py`: shared helpers (tail mask, cycle counter)
+- `geometry.py`: tiling, fold legalization, stream widths, latency
+- `flow.py`: binds the modules to the Target contract
+- `package.py`: Catapult package generator
+- `run_rtl_tests.{py,sh}`: Icarus Verilog regression
 
 ## Interface Summary
 
@@ -51,7 +54,7 @@ only recovery path.
 | bit | name | kind | meaning |
 |-----|------|------|---------|
 | `op[0]` | `out_ctrl` | level | `1` holds the completed result inside the tile (emits nothing); `0` shifts one result row per cycle onto `c_data_out`, qualified by `c_data_available`. Readout sources the **shadow bank**, not the live accumulators. |
-| `op[1]` | `drain_stop` | 1-cycle pulse | Terminates the remaining masked/padded tail of the current drain burst. Does **not** touch accumulators or the shadow contents beyond ending the burst. Kept (owner decision: no drain-all-8-rows, throughput matters). |
+| `op[1]` | `drain_stop` | 1-cycle pulse | Terminates the remaining masked/padded tail of the current drain burst. Does **not** touch accumulators or the shadow contents beyond ending the burst. Kept so a drain can stop early instead of always draining all 8 rows, which preserves throughput. |
 | `op[2]` | commit tag | level, asserted at a wave's `start_mat_mul` edge | Tags that wave's slot as committed: only a committed wave's per-cell captures land in the shadow bank (and self-clear their accumulator) as the wave's diagonal completes. Non-final K passes of a multi-pass frame start with `op[2] = 0` so their partials keep accumulating uncaptured. |
 
 How the wrapper uses them:
@@ -122,9 +125,9 @@ into a K-partition count:
   `passes`, which may land lower than requested (silently -- an in-range
   request lands on the nearest legal `k_spatial`, not necessarily the exact
   value asked for).
-- Out-of-range requests (`RF > k_chunks`) clamp to `k_chunks` (today's
-  chunked, `k_spatial == 1`) with a bound warning. `RF == 1` legalizes to
-  `k_spatial == k_chunks` (today's full-K, `passes == 1`).
+- Out-of-range requests (`RF > k_chunks`) clamp to `k_chunks` (the
+  chunked case, `k_spatial == 1`) with a bound warning. `RF == 1` legalizes to
+  `k_spatial == k_chunks` (full-K, `passes == 1`).
 - K is padded to `k_chunks_pad = passes * k_spatial` chunks; the pad chunks
   are masked to zero.
 - INT8 multiplier count for a given shape and `k_spatial`:
@@ -151,7 +154,7 @@ into a row-tile-group count --
   than requested, silently).
 - `RF > grid_rows` clamps to `grid_rows` (one row tile per frame) with a
   bound warning. `RF == 1` legalizes to `mg == grid_rows`, `m_passes == 1` --
-  one frame, functionally today's single-frame hardware.
+  one frame, functionally the single-frame hardware.
 - `multipliers = 64 * mg * grid_cols(n) * k_chunks`; `effective_reuse` stays
   `1` (each row's MACs happen once per input vector) -- the manifest's
   `reuse_factor` (the fold-M pass count) and `effective_reuse` are reported
@@ -165,7 +168,7 @@ schedule and `docs/rtl_contract.md`'s FoldAxis section for the RTL-side model.
 
 `n` keeps K and M fully spatial and folds column tiles instead:
 `resolve_fold_n(n, reuse_factor)` legalizes RF into a column-tile-group
-count, mirroring `resolve_fold_m` on N --
+count, analogous to `resolve_fold_m`, on N --
 
 - `grid_cols = ceil(N / 8)`; the legal RF range is `1..grid_cols`.
 - `cg = ceil(grid_cols / rf)` column tiles per group, `n_passes =
@@ -173,7 +176,7 @@ count, mirroring `resolve_fold_m` on N --
   (may land lower than requested, silently).
 - `RF > grid_cols` clamps to `grid_cols` (one column tile per frame) with a
   bound warning. `RF == 1` legalizes to `cg == grid_cols`, `n_passes == 1` --
-  one frame, functionally today's single-frame hardware.
+  one frame, functionally the single-frame hardware.
 - `multipliers = 64 * grid_rows(m) * cg * k_chunks`; `effective_reuse`
   tracks `n_passes` (unlike fold-M's `effective_reuse == 1`, each frame here
   reuses the array once per column group).

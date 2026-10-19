@@ -31,10 +31,10 @@ b_stream_width = _geometry.b_stream_width
 # Combinational delay (ns) Catapult must budget for any cycle that touches the
 # blackbox boundary. The structural grid registers its inputs and outputs, but
 # the residual paths (input-reg setup muxing on Catapult's side; registered
-# c_row through the wait_dp live mux into the drain logic) are real. The old
-# 0.5 claim let Catapult chain its own feed/drain logic into the same cycle as
-# the hard block's pin timing, and post-route Fmax collapsed (~179 MHz vs the
-# 306 MHz baseline on fc_large at a 5 ns target).
+# c_row through the wait_dp live mux into the drain logic) are real. A 0.5 ns
+# budget lets Catapult chain its own feed/drain logic into the same cycle as
+# the hard block's pin timing, and post-route Fmax collapses (~179 MHz vs
+# ~306 MHz with this budget on fc_large at a 5 ns target).
 _BLACKBOX_DELAY_FALLBACK_NS = 3.5
 
 
@@ -99,8 +99,8 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     bb_delay_ns = _blackbox_delay_ns(clock_period_ns)
     row_chunk_bits = grid_rows * 64
     col_chunk_bits = grid_cols * 64
-    # Output lane narrows to out_width (decision 8/scope item 5): the core
-    # itself now emits the fully-requantised, bias-added result -- the drain
+    # Output lane narrows to out_width: the core
+    # itself emits the fully-requantised, bias-added result -- the drain
     # below is a pure unpack, no rescale/bias/cast.
     c_bits = grid_cols * 8 * out_width
     physical_rows = grid_rows * 8
@@ -114,7 +114,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # only, K only) keep the wide grid-padded word of their emitters.
     _folded_axes = int(int(m_passes) > 1) + int(int(n_passes) > 1) + int(passes > 1)
     _combined_fold = _folded_axes >= 2
-    # ``k_spatial == 1`` keeps today's grid-padded word width (chunked
+    # ``k_spatial == 1`` keeps the grid-padded word width (chunked
     # endpoint). ``k_spatial > 1`` is the narrow K-spatial word: 64*k_spatial
     # bits per beat, independent of the row/col tile count, replayed across
     # ``passes`` sweeps of K. This is a single general layout: the chunked
@@ -131,7 +131,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # beat that reads it (slice p at bit p*a_bits) and zeros on every beat that
     # re-uses it -- later K passes, and all of a later N-group's frame.
     a_port_bits = passes * a_bits
-    # Bias is a COMPILE-TIME constant now (decision 4): no bias_cols port at
+    # Bias is a COMPILE-TIME constant: no bias_cols port at
     # all. ``bias_codes`` (or None -- the add folds away) is the SAME codes
     # list baked as the Verilog bias ROM (see rtl.py's _bias_rom_block); here
     # it is baked as a C twin static array, one 32-bit-equivalent signed
@@ -173,7 +173,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
         )
 
     # Back-to-back multi-frame schedule. No BIAS preload step: bias is a
-    # compile-time constant baked into the core (decision 4), not a runtime
+    # compile-time constant baked into the core, not a runtime
     # port. The cores have no preload stage: a frame starts on its first
     # in_valid beat and frames are gapless (one frame's last beat is followed
     # directly by the next frame's first), so each frame is total_beats
@@ -199,13 +199,13 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # M_g core rows are issued back-to-back (n_frames == m_passes drives the
     # period/feed_total/total_steps schedule above); only the trailing rows of
     # the LAST frame that fall past logical_m are padding. fold_m is False
-    # (m_passes == 1) for every phase 1 (fold_axis="k") package, in which case
+    # (m_passes == 1) for every fold_axis="k" package, in which case
     # logical_m == m and nothing below changes any generated text.
     fold_m = int(m_passes) > 1
     logical_m = m if logical_m is None else int(logical_m)
 
-    # Fold-M remains conservative. Its core M is tile-aligned today, so this
-    # is normally a zero-trip loop; retain the legacy flush text if that ever
+    # Fold-M remains conservative. Its core M is tile-aligned, so this
+    # is normally a zero-trip loop; the flush text is retained in case that ever
     # changes rather than assuming a cross-frame abort protocol here.
     array_padding_drain = f"""
     #pragma hls_pipeline_init_interval 1
@@ -236,7 +236,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # frame here emits M real rows -- only the tail COLUMN tiles of the LAST
     # group may be padding (silently zero, dropped by the emission loop's
     # ``col < logical_n`` bound). fold_n is False (n_passes == 1) for every
-    # phase 1/2 (fold_axis in {{"k", "m"}}) package, in which case logical_n
+    # fold_axis in {{"k", "m"}} package, in which case logical_n
     # == n and nothing below changes any generated text.
     fold_n = int(n_passes) > 1
     # C-model group counter for the baked-ROM read under fold-N (see bbuf_src).
@@ -253,8 +253,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # time, many cycles after a frame's own feed ends and (with several
     # frames in flight) possibly after `_grp`-equivalent tracking has already
     # advanced to a LATER frame's group -- so each slot freezes its OWN group
-    # in `slot_bias_grp[]` at frame-allocation time (mirrors the old
-    # `bias_buf[wr_slot] = bias_cols` capture), read back at emit time
+    # in `slot_bias_grp[]` at frame-allocation time, read back at emit time
     # instead of any live counter.
     fold_n_bias = bool(fold_n and bias_codes is not None)
     if fold_n_bias:
@@ -307,7 +306,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # Fixed-point types should preserve the normal AC-datatype conversion
     # (rounding / saturation) by omitting ``.to_int()``.
     #
-    # ``result_type is None`` is the legacy/default package, whose result lane
+    # ``result_type is None`` is the default package, whose result lane
     # typedef is the INTEGER ``ac_int<16, true>`` — so it needs ``.to_int()`` too.
     # Emit the raw fixed-point conversion only for an explicit fixed-point result
     # type; every other case (default None or an explicit integer type) uses
@@ -318,14 +317,14 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
 
     # The core is a pure INTEGER matmul: it multiplies operand int8 *codes*
     # (the fixed-point mantissa = value · 2^frac). The raw integer dot-product
-    # therefore carries 2^(frac_a + frac_b); the wrapper drain shifts it back to
-    # the real value, then adds the (full-precision) bias and quantizes to the
-    # result type. gemm_shift == 0 collapses to the legacy integer-coded path.
+    # therefore carries 2^(frac_a + frac_b); the two-stage requant in the core shifts it
+    # back and adds the bias at the intermediate scale. gemm_shift == 0 collapses
+    # to the integer-coded path.
     gemm_shift = _frac_bits(input_precision) + _frac_bits(weight_precision)
     # Total gemm->result shift: the accumulator carries frac_a + frac_b, the
     # result lane carries frac(out). A zero result fraction is an ordinary
-    # value here (the shift is then the whole product fraction) -- there is no
-    # legacy "drain rescales" path any more, the drain is a pure unpack.
+    # value here (the shift is then the whole product fraction); the drain is a
+    # pure unpack.
     _out_frac = _frac_bits(result_type)
     requant_shift = gemm_shift - _out_frac
     if requant_shift < 0:
@@ -333,7 +332,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
             f"{name}: result type {result_type!r} carries {_out_frac} fraction bits, "
             f"more than the {gemm_shift} the product carries; a left shift is not "
             "supported by the tensor_slice requant.")
-    # Two-stage requant: this ccore mirrors the Verilog sim branch's folded model exactly. Stage 1
+    # Two-stage requant: this ccore matches the structural RTL's folded model exactly. Stage 1
     # (round-half-up shift by S1, wrap to 32) is applied PER K-spatial partition
     # in-slice -- the RTL computes each of the ``ks`` partitions in its own
     # 32-bit slice partial and then sums those 32-bit partials (accum32), so the
@@ -342,7 +341,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # single partition == the exact-full-sum-then-S1 behavior it had before.
     # Stage 2 (wrap-add the bias at the 32-bit intermediate scale, round-half-up
     # shift by S2, wrap to the physical lane) then runs once on the summed
-    # 32-bit accumulator. No saturation anywhere -- decision 5. `requant_shift`
+    # 32-bit accumulator. No saturation anywhere. `requant_shift`
     # here is the TOTAL shift (S1 + S2); S2 is the remainder after S1.
     _s1 = int(s1) if s1 else 0
     _s2 = max(0, requant_shift - _s1)
@@ -385,7 +384,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # ---- Weight-stationary vs. two-stream: b_cols plumbing inserts -------------
     # Weight-stationary drops b_cols everywhere (run() port, blackbox stub xor,
     # feed-loop decl/pack/arg) and sources the csim b_buf from an internal B_ROM.
-    # Two-stream keeps today's external b_cols beat. Weight-stationary mode
+    # Two-stream keeps the external b_cols beat. Weight-stationary mode
     # works for every k_spatial (the B ROM is built by the general
     # build_weight_rom_k_spatial for whatever k_spatial/passes this package
     # resolved to), so both the narrow and grid-padded feed loops need the
@@ -394,8 +393,8 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # Index by the N-group ``ng`` (declared by ``_stream_g_decl`` whenever
     # fold_any) rather than the frame index ``g``: for combined M+N fold
     # ng != g once mg > 0, and indexing by g reads a later M-group's columns
-    # (the stream path mirrored the already-fixed array path here). For
-    # fold-N alone ng == g, so this is byte-identical to the old text.
+    # (the array path indexes the same way). For
+    # fold-N alone ng == g.
     b_col_idx = f"ng * {n} + t" if fold_n else "t"
     if weights_in_core:
         bcols_run_param = ""
@@ -415,7 +414,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
         # (grp*passes*n + kc*n + t) when passes == 1 -- true for every
         # single-axis fold-N package (resolve_mkn_geometry defaults k_spatial
         # to K_CHUNKS, i.e. passes == 1, unless the caller ALSO explicitly
-        # folds K), so this branch is byte-identical there. Once K also folds
+        # folds K), so this branch applies there. Once K also folds
         # in time (passes > 1) -- only reachable via a combined M/K/N fold --
         # the ROM is built by build_weight_rom_combined_fold instead, whose layout is
         # chunk-major/ng-minor ((kc*n_passes + grp)*n + t); address it to match.
@@ -531,7 +530,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
                 for (int col = 0; col < {n}; col++) {{
                     int col_tile = col / 8;
                     int col_local = col % 8;
-                    // Pure unpack (decision 8): the core already requantised
+                    // Pure unpack: the core already requantised
                     // (stage 1 + stage 2, bias baked in) to out_width bits --
                     // no rescale, no bias add, no accum_t. Reinterpret the
                     // out_width-bit code as the result type's raw bits.
@@ -568,7 +567,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
                 for (int col = 0; col < {n}; col++) {{
                     int col_tile = col / 8;
                     int col_local = col % 8;
-                    // Pure unpack (decision 8) -- see _capture_body's comment.
+                    // Pure unpack -- see _capture_body's comment.
                     ac_int<{out_width}, true> raw_val =
                         c_row.template slc<{out_width}>(col_tile * {8 * out_width} + col_local * {out_width});
                     typename res_T::value_type out_val;
@@ -585,9 +584,9 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # A-side row pack for the current pass ``kc``, unrolled and written into
     # ``dest`` (either the live ``a_rows`` word for pass 0, or a ``replay_rows``
     # scratch word for a later pass prepacked from the same beat).  ks == 1
-    # keeps today's single-chunk, row-tile-addressed pack (offset by row_tile);
+    # keeps the single-chunk, row-tile-addressed pack (offset by row_tile);
     # ks > 1 packs ``ks`` K chunks into one narrow word (offset by kc_local),
-    # generalizing the old full-K-only pack across every pass.
+    # across every pass.
     def _a_pack_block(dest, pass_expr, label, base="", elem=None):
         # ``elem`` overrides the per-element source (default: the A beat's int8
         # cast); the free-running entries pack from a raw latched row instead.
@@ -650,7 +649,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # M REAL rows for M-group mg's N-group ng; only that group's N_g columns
     # are stored, at the group's row/column offset -- the emission loop after
     # RUN assembles/rescales/biases the full logical_m x logical_n result once
-    # every group has landed. Reduces to the old fold-N-only body exactly when
+    # every group has landed. Reduces to the fold-N-only body exactly when
     # m_passes == 1 (mg always 0, rowOut == captured % m).
     capture_general = f"""\
         if (v) {{
@@ -678,9 +677,9 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # (mg-major, ng-minor -- the weight/bias group counters inside the ccore
     # step by 1 every ccore-detected frame, so `_grp mod n_passes` already
     # equals ng regardless of mg; no change needed there). This subsumes the
-    # old fold-M-only (n_passes == 1, ng always 0) and fold-N-only
-    # (m_passes == 1, mg always 0) branches as degenerate points, and adds
-    # the new case where both are simultaneously > 1.
+    # fold-M-only (n_passes == 1, ng always 0) and fold-N-only
+    # (m_passes == 1, mg always 0) branches as degenerate points, and covers
+    # the case where both are simultaneously > 1.
     fold_any = fold_m or fold_n
     _a_read_guard = "kc == 0"
     _stream_feed_cond = f"feeding_now && t < {m}"
@@ -701,10 +700,10 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
         )
         _stream_feed_cond = f"feeding_now && t < {m} && (mg * {m} + t) < {logical_m}"
         # n_passes == 1 (pure fold-M, ng always 0): results emerge in row
-        # order exactly as today's fold-M -- stream them live (no deferred
-        # buffer, no latency regression for the M-only case).
-        # n_passes > 1: defer through the group-scoped c_buf (today's fold-N
-        # behavior), now offset by the M-group so it generalizes to
+        # order exactly as in plain fold-M -- stream them live (no deferred
+        # buffer, no extra latency for the M-only case).
+        # n_passes > 1: defer through the group-scoped c_buf (as in plain fold-N),
+        # offset by the M-group so it generalizes to
         # simultaneous M+N folding.
         _stream_capture_use = stream_capture if n_passes == 1 else capture_general
 
@@ -738,7 +737,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     // pass carrying k_spatial={ks} K chunks (passes={passes} sweeps of K).
     // Each frame is {total_beats} in_valid beats (period {period}, gapless:
     // the core has no preload stage); bias is a
-    // compile-time constant baked into the core (decision 4). Every step polls
+    // compile-time constant baked into the core. Every step polls
     // out_valid, so rows are captured as they emerge, including while later
     // beats of the same call are still being fed.  (Under synthesis the stream
     // entries use the free-running body instead, where frames overlap across calls.)
@@ -989,7 +988,7 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
             for (int col = 0; col < {n}; col++) {{
                 int col_tile = col / 8;
                 int col_local = col % 8;
-                // Pure unpack (decision 8) -- see _capture_body's comment.
+                // Pure unpack -- see _capture_body's comment.
                 ac_int<{ow}, true> raw_val =
                     c_row.template slc<{ow}>(col_tile * {8 * ow} + col_local * {ow});
                 typename res_T::value_type out_val;
@@ -1101,10 +1100,10 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
         # General array feed: B-side (two-stream) weight beats are indexed by
         # the N-group `ng` (the ROM/const-weight path addresses by the same
         # `ng` inside the ccore's `_grp` counter -- see above). Reduces to the
-        # old fold-array_bcols_pack (indexed by `g`) exactly when n_passes==1
+        # fold-array_bcols_pack (indexed by `g`) exactly when n_passes==1
         # (ng always 0, weight_cols[0*n+t] == weight_cols[t] -- fine, that
         # branch is only emitted when n_passes>1 needs an explicit group
-        # anyway) and to the old fold_n_array_bcols_pack when m_passes==1
+        # anyway) and to the fold_n_array_bcols_pack when m_passes==1
         # (mg always 0, ng == g).
         if weights_in_core:
             fold_general_bcols_pack = ""
@@ -1147,9 +1146,9 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
         # loop above. A rows come straight from a_rows[] (random access -- no
         # replay buffer needed, unlike the channel-fed stream entry: every
         # (kc, ng) combination for the same M-group just re-slices the row it
-        # already has in hand at a_rows[mg*m + t]). Reduces to the old
+        # already has in hand at a_rows[mg*m + t]). Reduces to the
         # fold-M-only array loop when n_passes == 1 (ng always 0, g == mg) and
-        # to the old fold-N-only array loop when m_passes == 1 (mg always 0,
+        # to the fold-N-only array loop when m_passes == 1 (mg always 0,
         # g == ng, a_rows[mg*m+t] == a_rows[t]).
         _array_a_cond = f"feeding_now && t < {m} && (mg * {m} + t) < {logical_m} && kc == 0 && ng == 0"
         _array_a_pack = (_a_pack_block("a_rows_packed", "0", "ROW_PACK_ARRAY_FOLD")
@@ -1192,9 +1191,9 @@ def gen_public_header(name, m, k, n, grid_rows, grid_cols, result_type=None, k_s
     # General M/N-group C assembly: raw group-scoped lanes land in c_buf
     # during the RUN loop above (capture_general) whenever n_passes > 1; once
     # every group's frame has landed, this separate row-iteration loop
-    # pure-unpacks the full logical_n-wide rows (decision 8: no rescale/bias/
+    # pure-unpacks the full logical_n-wide rows (no rescale/bias/
     # accum_t -- the core already requantised, bias baked in) across every
-    # M-group's logical rows -- exactly today's per-row drain, just deferred
+    # M-group's logical rows -- the same per-row drain as the single-frame case, deferred
     # past the last frame instead of interleaved with the feed.
     _c_buf_decl = (
         f"    ac_int<{out_width}, true> c_buf[{logical_m}][{n_passes * n}];\n" if fold_n else ""
@@ -1316,7 +1315,7 @@ void {name}_gemm_ip_array_const_weights(
 """
     else:
         # Two-stream: buffered-B worker + external-weight stream/array entries
-        # (today's behavior). The ccore run() keeps its b_cols port.
+        # The ccore run() keeps its b_cols port.
         entries_block = f"""\
 template <class a_beat_T, class b_beat_T, class bias_T, class res_T, typename CONFIG_T, bool HAS_BIAS = true>
 void {name}_gemm_ip_stream_buffered_b(
@@ -1750,7 +1749,7 @@ def gen_tb(name, m, k, n, interface="stream", n_frames=1,
     }}
 """
 
-    # Two-stage requant, no saturation: the core now ALWAYS applies stage 1 (S1, unknown to this
+    # Two-stage requant, no saturation: the core ALWAYS applies stage 1 (S1, unknown to this
     # standalone smoke harness -- treated as 0, a single round) + stage 2
     # (round-half-up shift by the TOTAL `requant_shift`, wrap to out_width),
     # bias baked in at generation time (this harness never forwards a real
@@ -1759,7 +1758,7 @@ def gen_tb(name, m, k, n, interface="stream", n_frames=1,
     # drain is a pure unpack: this reference reinterprets the requantised
     # code as the result type directly, matching the core bit-for-bit.
     res_typedef = f"typedef nnet::array<ac_int<{out_width}, true>, {n}> res_t;"
-    # Bias codes (decision 4): the SAME integer codes baked into the core's
+    # Bias codes: the SAME integer codes baked into the core's
     # bias ROM at generation time (gemm_ip.biasrom.bias_acc_codes, at the
     # intermediate scale gemm_frac - S1). This harness assumes S1 == 0 (the
     # caller is responsible for choosing precisions that make that true --
@@ -1782,9 +1781,7 @@ def gen_tb(name, m, k, n, interface="stream", n_frames=1,
     # each partition is stage-1 round-half-up shifted and wrapped to 32, the 32-bit
     # partials are summed (wrap 32), the bias code is added (wrap 32), then stage 2
     # round-half-up shifts and wraps to out_width. Reduces to the exact full-K sum +
-    # stage1 when k_spatial == 1. (The old single-round-by-total-shift form was only
-    # correct at S1 == 0; it mis-scored every S1>0 package and made the smoke TB's
-    # own check_row fail csim/cosim even though the IP was correct.)
+    # stage1 when k_spatial == 1.
     check_row = f"""\
 // Per-row golden check: per-K-partition stage 1 (round-half-up shift by S1, wrap
 // to 32), sum the 32-bit partials, add the SAME bias code baked into the core's
@@ -1862,7 +1859,7 @@ int main() {{
         }}
     }}
 
-    // Bias is compile-time now (decision 4): baked into the core at
+    // Bias is compile-time: baked into the core at
     // generation time, if any. This smoke harness never bakes one, so its
     // own biases[] fixture is zeroed (kept only for entry-point signature
     // compatibility; check_row ignores it).
@@ -1979,7 +1976,7 @@ def gen_inst_cpp(name, m, k, n, interface="stream",
 }}"""
     a_w = grid_rows(m) * 8
     b_w = grid_cols(n) * 8
-    # Pure unpack (decision 8): the core already requantised (bias baked in,
+    # Pure unpack: the core already requantised (bias baked in,
     # if any); this standalone smoke top just carries the out_width-bit code.
     res_typedef = f"typedef nnet::array<ac_int<{out_width}, true>, {n}> res_t;"
     return f"""\
@@ -2048,9 +2045,8 @@ solution options defaults
 solution options set /Output/OutputVerilog true
 solution options set /Output/GenerateCycleNetlist false
 
-# Turn on SCVerify (C++ TB vs RTL cosim) before go analyze. The generated tcl
-# previously called /SCVerify/launch_make without requiring the package, which
-# dies with "Flow '/SCVerify/launch_make' not found".
+# Turn on SCVerify (C++ TB vs RTL cosim) before go analyze; /SCVerify/launch_make
+# needs the package loaded first.
 flow package require /SCVerify
 
 options set Input/CompilerFlags {{-DBLACKBOX_FLOW}}
@@ -2540,7 +2536,7 @@ def generate_catapult_pkg(m, k, n, name, output_dir, interface="stream", output_
     fold_m = m_passes > 1
     fold_n = n_passes > 1
     fold_k = passes > 1
-    # Combined M/K/N folding: 2+ folded axes now route to the general structural synth
+    # Combined M/K/N folding: 2+ folded axes route to the general structural synth
     # emitter (`_general_synth_combined_fold`, dispatched from
     # `_generate_general_synth_verilog`/`generate_k_spatial_synth_verilog`
     # whenever 2+ of {m_passes, k time-passes, n_passes} > 1) instead of the
@@ -2556,7 +2552,7 @@ def generate_catapult_pkg(m, k, n, name, output_dir, interface="stream", output_
     # ``core_m`` is the RTL/csim-core row count: M_g = 8*m_spatial when fold-M
     # issues more than one frame (m_passes frames of core_m rows assemble the
     # logical M rows), otherwise the logical M itself, so a single-frame
-    # package is today's shape whichever axis was named. fold_m/fold_n/fold_k
+    # package has the unfolded shape whichever axis was named. fold_m/fold_n/fold_k
     # are independent knobs -- 2+ can be true at once (combined_fold above).
     core_m = resolved["m_spatial"] * 8 if m_passes > 1 else m
     # ``core_n`` is the RTL/csim-core column count: N_g = 8*n_spatial when
@@ -2609,16 +2605,14 @@ def generate_catapult_pkg(m, k, n, name, output_dir, interface="stream", output_
     # Two-stage requant. S1 (in-slice pre-round) is derived from accum_precision when given; S2
     # is the remainder of the total gemm->result shift. The output lane
     # narrows to out_width = _output_bits(output_precision) -- 8 bits when
-    # output_precision is unset (the legacy/no-result-type case: this matches
-    # _output_bits()'s own existing fallback and rtl.py's own out_width
-    # default, so an un-annotated package keeps today's already-established
-    # 8-bit lane rather than reverting to a 16-bit one).
+    # output_precision is unset (the no-result-type case: this matches
+    # _output_bits()'s own fallback and rtl.py's own out_width
+    # default, so an un-annotated package gets an 8-bit lane, not a 16-bit one).
     out_bits = _output_bits(output_precision)
     _gemm_shift = _frac_bits(input_precision) + _frac_bits(weight_precision)
     _out_frac = _frac_bits(output_precision)
     # No zero-fraction guard: a result with no fraction bits still needs the
-    # whole product fraction shifted out (the old guard fed a legacy path in
-    # which the drain rescaled; the drain is a pure unpack now).
+    # whole product fraction shifted out (the drain is a pure unpack).
     _total_shift = _gemm_shift - _out_frac
     if _total_shift < 0:
         raise ValueError(
@@ -2659,10 +2653,10 @@ def generate_catapult_pkg(m, k, n, name, output_dir, interface="stream", output_
     # gen_inst_cpp/gen_tb's own self-check reference is a single-round
     # formula (gemm_acc rounded once by the TOTAL shift). Identical to the
     # two-stage DUT when S1 == 0; expected to disagree by <= 1 output LSB when
-    # S1 > 0 (decision 7) -- a loud measured mismatch, not a silent bug.
+    # S1 > 0 -- a loud measured mismatch, not a silent bug.
     requant_shift = _total_shift
 
-    # Bake the bias (decision 4): baked at the intermediate scale (gemm_frac
+    # Bake the bias at the intermediate scale (gemm_frac
     # - S1, the scale stage 2 adds it at), one 32-bit signed code per column,
     # via the SAME shared helper mvau uses (gemm_ip.biasrom), so the C twin
     # and the Verilog ROM render from one codes list.
@@ -2723,7 +2717,7 @@ def generate_catapult_pkg(m, k, n, name, output_dir, interface="stream", output_
         # Combined M/K/N fold (2+ axes): route to the general structural synth
         # emitter (`_general_synth_combined_fold`) via the public
         # `generate_k_spatial_synth_verilog` wrapper -- it already threads
-        # m_passes/logical_m/logical_n (added additively in sub-phase 2b) and
+        # m_passes/logical_m/logical_n and
         # works at k_spatial==1 too. Unlike
         # `generate_combined_core_verilog`'s ROM-hoisting split-module trick,
         # each combined-fold branch here emits its OWN ROM(s) as a whole

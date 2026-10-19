@@ -85,8 +85,7 @@ def main():
                         help="Output directory (default: ./output)")
     args = parser.parse_args()
 
-    # Capability queries: metadata only, no generation. Each loads at most one target,
-    # so the one-target-per-process module-import model (see registry.py) is respected.
+    # Capability queries: metadata only, no generation.
     if args.list_targets:
         print(json.dumps({"targets": list(TARGETS)}))
         return

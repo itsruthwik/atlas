@@ -1,11 +1,10 @@
 """Bias baking: one codes list, two renderings (C twin static array + Verilog ROM).
 
-Target-agnostic (moved out of ``mvau/weightpack.py`` since both mvau and
-tensor_slice bake a
-per-column bias into their generated core at a *scale* the caller chooses (mvau:
-the MAC product scale; tensor_slice: the stage-1/stage-2 intermediate scale), so
-these helpers take that scale as a plain ``product_frac`` argument rather than
-assuming either target's fixed-point convention.
+Target-agnostic: both mvau and tensor_slice bake a per-column bias into their
+generated core at a scale the caller chooses (mvau: the MAC product scale;
+tensor_slice: the stage-1/stage-2 intermediate scale), so these helpers take that
+scale as a plain ``product_frac`` argument rather than assuming either target's
+fixed-point convention.
 """
 
 
@@ -19,7 +18,7 @@ def bias_acc_codes(bias, product_frac, n, has_bias, exact=False, rounding="neare
     holds every bias, as mvau does with its accumulator left shift).
 
     ``rounding`` picks how a bias finer than the scale becomes a code when it is not
-    exact: ``"nearest"`` (Python ``round``, the historical default), ``"floor"`` or
+    exact: ``"nearest"`` (Python ``round``, the default), ``"floor"`` or
     ``"half_up"``. ``"floor"`` is exact for a stage that then rounds half-up by a
     shift of at least one bit (or truncates): adding floor(b) and the rounding half
     lands every result on the same side of the cut as the exact sum + b would.

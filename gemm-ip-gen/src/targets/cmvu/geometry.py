@@ -12,8 +12,8 @@ The CMVU K x N problem is folded onto a grid of ``cmvu_mode1`` blocks:
 * ``n_spatial`` broadcast rows each own one 8-lane N tile per group; the
   remaining N tiles are visited over ``n_passes`` output groups.
 * A block therefore needs ``k_passes * n_passes`` resident weight tiles
-  and ``cmvu_mode1`` has only ``MEM_TILES = 8`` slots (load-all-upfront
-  residency; mid-stream preload is out of v1 scope).
+  and ``cmvu_mode1`` has only ``MEM_TILES = 8`` slots (weights are resident
+  for a whole layer; runtime-B layers may double-buffer two slot sets when ``kp*np <= 4``).
 
 The block comes in three shapes (``VARIANTS``), one gemm-ip-gen target each:
 ``cmvu`` is the 4 x 8 block, ``cmvu_v2`` 8 x 8 and ``cmvu_v3`` 16 x 8. Only the
@@ -77,7 +77,7 @@ def variant(name=None):
 
 
 #: Vendored CMVU block RTL instantiated by the generated wrapper (one copy per
-#: package root). ``cmvu_array.sv`` is reference/oracle only, never shipped.
+#: package root).
 VENDORED_SV = ("cmvu_mode1.sv", "cmvu_w_mem.sv", "cmvu_regbank.sv")
 
 #: VTR-facing hard-block model for cmvu_mode1 (package.gen_cmvu_mode1_vtr_model):

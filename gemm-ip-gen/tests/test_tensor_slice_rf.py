@@ -1,9 +1,9 @@
-"""Tests for tensor_slice ReuseFactor (RF) legalization and the pass-2
+"""Tests for tensor_slice ReuseFactor (RF) legalization and the
 package.py plumbing built on top of it.
 
 RF is purely "number of passes over K" -- never a cycle count or an
 initiation interval. See geometry.resolve_reuse_factor / package
-pass 2 for the full model.
+for the full model.
 """
 import re
 import json
@@ -29,7 +29,7 @@ generate_catapult_pkg = _pkg.generate_catapult_pkg
 
 @pytest.fixture
 def scratch_dir(tmp_path):
-    """A unique scratch dir (pytest tmp_path)."""
+    """A per-test scratch directory (pytest tmp_path)."""
     yield tmp_path
 
 
@@ -98,12 +98,12 @@ def test_latency_first_out_endpoints_match_old_formulas():
     m, k, n = 8, 24, 8
     kc = K24_CHUNKS
     input_beats = max(m, n)
-    # Chunked endpoint (k_spatial == 1): old formula was
+    # Chunked endpoint (k_spatial == 1): the previous formula was
     # k_chunks * max(M,N) + max(0, K+N - k_chunks*max(M,N)).
     total_beats_chunked = kc * input_beats
     expected_chunked = total_beats_chunked + max(0, k + n - total_beats_chunked)
     assert latency_first_out(m, k, n, 1) == expected_chunked
-    # Full-K endpoint (k_spatial == k_chunks, passes == 1): old formula was
+    # Full-K endpoint (k_spatial == k_chunks, passes == 1): the previous formula was
     # max(M,N) + max(0, K+N - max(M,N)).
     expected_full_k = input_beats + max(0, k + n - input_beats)
     assert latency_first_out(m, k, n, kc) == expected_full_k
@@ -118,7 +118,7 @@ def _random_weight_matrix(k, n, seed=0):
 def _with_tensor_slice_on_path(fn, *args, **kwargs):
     """Run *fn* directly. Kept only so the other test modules that import this
     helper (test_tensor_slice_requant_shift.py, test_tensor_slice_unit_tb.py)
-    don't need their own call-site changes -- tensor_slice's siblings are now
+    don't need their own call-site changes -- tensor_slice's siblings are
     plain relative imports, so no sys.path/sys.modules juggling is needed."""
     return fn(*args, **kwargs)
 
@@ -178,10 +178,10 @@ def test_generate_catapult_pkg_manifest_fields_via_flow(scratch_dir):
 
 
 # NOTE: no csim g++ compile check here. run_rtl_tests.py only exercises the
-# behavioral Verilog (iverilog) path, not a g++ build of the generated C++
+# structural Verilog (iverilog) path, not a g++ build of the generated C++
 # header/wrapper -- there is no existing cheap pattern in this repo's test
 # suite for compiling the Catapult-facing csim header, and standing one up
-# (ac_datatypes include path, etc.) is out of scope for this pass.
+# (ac_datatypes include path, etc.) is out of scope here.
 
 
 # ── fold-M (FoldAxis="m") ────────────────────────────────────────────────────
@@ -311,7 +311,7 @@ def test_generate_catapult_pkg_fold_axis_m_rf1_byte_identical_to_k(scratch_dir):
 
 
 def test_generate_catapult_pkg_fold_axis_k_byte_identical_to_default(scratch_dir):
-    """fold_axis defaults to 'k' and must not change phase 1 output at all."""
+    """fold_axis defaults to 'k' and must not change the output at all."""
     m, k, n = 9, 17, 10
     name_default = "nofoldaxis"
     name_k = "explicit_k"

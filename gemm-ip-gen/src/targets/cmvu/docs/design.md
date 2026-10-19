@@ -1,8 +1,7 @@
 # cmvu target: design rules
 
 Design rules for the `cmvu` target (`gemm-ip-gen/src/targets/cmvu/`), each
-with its reason inline. This is the current state of the design; where it
-differs from older notes elsewhere, this file wins. See `architecture.md`
+with its reason inline. See `architecture.md`
 and `mode_1_user_guide.md` in this directory for the vendored `cmvu_mode1`
 block itself (not the wrapper this target generates around it).
 

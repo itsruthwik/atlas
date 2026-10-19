@@ -1,24 +1,25 @@
-"""Unit tests for the c-generic package/verify flow, `src/targets/c-generic/package.py`.
+"""Unit tests for the c-generic package/verify flow, `src/targets/c_generic/package.py`.
 
 Two tiers:
 - File-set / content checks that always run (no tool needed).
 - A Catapult-gated ``verify()`` test (csim + SCVerify) over the two SMALL
-  shapes only (RF regimes covered elsewhere by the tool-free checks); the
-  (16,32,32) RF-8 mha_large-projection proof is exercised manually rather
-  than as a permanent test.
+  shapes only (RF regimes covered elsewhere by the tool-free checks); larger
+  shapes are not covered by these tests.
 """
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-_TARGET_DIR = _REPO_ROOT / "gemm-ip-gen" / "src" / "targets" / "c_generic"
-_TEMP = _REPO_ROOT / "temp_space" / "c_generic" / "pytest_pkgs"
+_GIG_ROOT = Path(__file__).resolve().parents[1]     # gemm-ip-gen/
+_REPO_ROOT = _GIG_ROOT.parent                          # enclosing checkout, if any
+_TARGET_DIR = _GIG_ROOT / "src" / "targets" / "c_generic"
+_TEMP = Path(tempfile.gettempdir()) / "c_generic" / "pytest_pkgs"
 
-_SRC = _REPO_ROOT / "gemm-ip-gen" / "src"
+_SRC = _GIG_ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 

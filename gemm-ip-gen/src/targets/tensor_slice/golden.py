@@ -124,7 +124,7 @@ def pack_a_k_spatial_narrow(A, t, pass_idx, m, k, k_spatial):
 
     Partition ``p`` carries K chunk ``pass_idx*k_spatial + p`` at bits
     ``[p*64 : p*64+64)``; ``k_spatial == k_chunks`` (``pass_idx`` always 0)
-    reproduces today's full-K narrow beat exactly.
+    reproduces the full-K narrow beat exactly.
     """
     val = 0
     if t < m:
@@ -158,14 +158,14 @@ def pack_b_k_spatial_narrow(B, col_idx, pass_idx, n, k, k_spatial):
 
 
 def pack_a_full_k_spatial_narrow(A, t, m, k):
-    """Narrow full-K spatial A beat (64*k_chunks bits): today's ``ks=k_chunks``
+    """Narrow full-K spatial A beat (64*k_chunks bits): the ``ks=k_chunks``
     endpoint of :func:`pack_a_k_spatial_narrow` (single pass)."""
     k_chunks = (k + 7) // 8
     return pack_a_k_spatial_narrow(A, t, 0, m, k, k_chunks)
 
 
 def pack_b_full_k_spatial_narrow(B, col_idx, n, k):
-    """Narrow full-K spatial B beat (64*k_chunks bits): today's ``ks=k_chunks``
+    """Narrow full-K spatial B beat (64*k_chunks bits): the ``ks=k_chunks``
     endpoint of :func:`pack_b_k_spatial_narrow` (single pass)."""
     k_chunks = (k + 7) // 8
     return pack_b_k_spatial_narrow(B, col_idx, 0, n, k, k_chunks)
@@ -173,7 +173,7 @@ def pack_b_full_k_spatial_narrow(B, col_idx, n, k):
 
 def pack_bias(bias_codes, grid_cols, n):
     """Pack the per-column bias CODES (already at the 32-bit stage-2
-    intermediate scale -- decision 4 in the tensor-slice-bias-in-rtl plan)
+    intermediate scale)
     into a single integer: one 32-bit signed lane per column, same per-tile
     layout as ``c_row`` (256 bits/tile) regardless of the output lane width.
     """
@@ -236,9 +236,7 @@ def _round_shift(x, s):
 
 def two_stage_reference(A, B, bias_codes, s1=0, s2=0, out_width=8):
     """Reference matching stage1()/stage2() in rtl.py bit-for-bit: exact full-K
-    sum (the sim branch folds in-slice and cross-chunk accumulation together --
-    phase 1 does not structurally partition K, see the plan's "Sim vs synth
-    branches" note), stage 1 (round-half-up shift by s1, wrap to 32), bias add
+    sum (in-slice and cross-chunk accumulation are folded together), stage 1 (round-half-up shift by s1, wrap to 32), bias add
     (32-bit wrap), stage 2 (round-half-up shift by s2, wrap to out_width). No
     saturation anywhere. Returns an (m, n) int array of signed out_width codes.
     """
@@ -257,13 +255,13 @@ def two_stage_reference(A, B, bias_codes, s1=0, s2=0, out_width=8):
 
 
 def single_round_reference(A, B, bias_codes, s1=0, s2=0, out_width=8):
-    """The ideal SINGLE-round reference decision 7 in the plan asks for: one
+    """The ideal SINGLE-round reference: one
     round-half-up shift by ``s1 + s2`` applied directly to the exact sum, bias
     rescaled up to the raw (pre-shift) scale so it lands at the same point in
     the computation as ``two_stage_reference``'s bias add (just without the
     intermediate stage-1 round). Used only to MEASURE the S1>0 double-
     rounding delta -- never the pass/fail golden (that's always
-    ``two_stage_reference``, which is what phase 1's folded sim RTL actually
+    ``two_stage_reference``, which is what the folded RTL actually
     computes).
     """
     m, k = A.shape
@@ -284,7 +282,7 @@ def _random_matrices(m, k, n, seed, fixed_B=None, max_val=None, bias_codes=None,
     rng = np.random.default_rng(seed)
     # Default range keeps the *integer* matmul comfortably inside the
     # out_width range with s1=s2=0 (the common default-case regression), so
-    # switching from the legacy saturate to round+wrap changes nothing for
+    # round+wrap and saturate give identical results for
     # these vectors -- no term ever approaches the wrap boundary.
     if max_val is None:
         max_val = max(1, int((127 / max(k, 1)) ** 0.5))
@@ -294,10 +292,9 @@ def _random_matrices(m, k, n, seed, fixed_B=None, max_val=None, bias_codes=None,
         B = np.asarray(fixed_B, dtype=np.int8)
     else:
         B = rng.integers(-max_val, max_val + 1, size=(k, n), dtype=np.int8)
-    # Bias is compile-time now (decision 4): it must be an explicit, FIXED
+    # Bias is a compile-time constant: it must be an explicit, FIXED
     # array supplied by the caller (the RTL core bakes one bias_rom for the
-    # whole run, not a fresh one per vector) -- no more per-vector random
-    # bias. `has_bias=False` (or no bias_codes) folds the add away (zeros).
+    # whole run, not a fresh one per vector), never per-vector random. `has_bias=False` (or no bias_codes) folds the add away (zeros).
     if has_bias and bias_codes is not None:
         biases = np.asarray(bias_codes, dtype=np.int64)
     else:
@@ -352,7 +349,7 @@ def _gen_all_stimulus_catapult_k_spatial(m, k, n, num_vectors, base_seed, k_spat
 
     Each pass' beat carries one logical A row and one logical B column, with
     ``k_spatial`` K chunks packed spatially into a narrow A/B word;
-    ``k_spatial == k_chunks`` (one pass) reproduces today's full-K spatial
+    ``k_spatial == k_chunks`` (one pass) reproduces the full-K spatial
     stimulus exactly.
 
     ``fixed_B`` pins B across every vector, as the chunked generator does. It is
@@ -419,7 +416,7 @@ def _gen_catapult_tb(m, k, n, module_name, base_seed, all_a_stim, all_b_stim, al
         # word -- otherwise the extra row-tile bits are truncated off the port.
         a_bytes = 8 * k_spatial
         b_bytes = 8 * k_spatial
-    # Bias is compile-time now (decision 4): no bias_cols port/width at all.
+    # Bias is a compile-time constant: no bias_cols port/width.
     # 8 output lanes per column tile, out_width bits each (the c_row port width).
     c_bytes = grid_cols * 8 * out_width // 8
     # No core has a preload stage (preload_valid is an unused port). With K in
@@ -427,7 +424,7 @@ def _gen_catapult_tb(m, k, n, module_name, base_seed, all_a_stim, all_b_stim, al
     # TBs still put one in_valid=0 beat (with the unused preload_valid pulsed)
     # before each frame, which the cores accept but do not require.
     tb_preload = "" if (combined_fold and passes >= 2) else """\
-            // Preload (bias is compile-time now, baked into the core)
+            // Preload (bias is compile-time, baked into the core)
             preload_valid <= 1;
             @(posedge clk);
             preload_valid <= 0;
@@ -456,7 +453,7 @@ def _gen_catapult_tb(m, k, n, module_name, base_seed, all_a_stim, all_b_stim, al
     b2b_flag = 1 if back2back else 0
     # Weight-stationary DUT has no external b_cols port (weights baked in ROM).
     dut_b_cols = "" if weights_in_core else ".b_cols(b_cols), "
-    # Bias is compile-time now (decision 4): no bias_cols port at all.
+    # Bias is a compile-time constant: no bias_cols port.
 
     # Build memory initialization blocks
     a_init, b_init, bias_init, golden_init = [], [], [], []
@@ -683,7 +680,7 @@ module tb_catapult_{m}x{k}x{n};
 
     always #5 clk = ~clk;
 
-    // Stimulus & golden memories (bias is compile-time now -- no bias_stim)
+    // Stimulus & golden memories (bias is compile-time -- no bias_stim)
     reg [{aw - 1}:0] a_stim    [0:NV-1][0:TOTAL_INPUT_BEATS - 1];
     reg [{bw - 1}:0] b_stim    [0:NV-1][0:TOTAL_INPUT_BEATS - 1];
     reg [{cw - 1}:0] golden    [0:NV-1][0:TOTAL_ROWS - 1];
@@ -738,11 +735,11 @@ def _gen_all_stimulus_fold_n(core_m, k, core_n, n_passes, base_seed, k_spatial, 
     all_a_stim, all_b_stim, all_bias, all_golden = [], [], [], []
     for g in range(n_passes):
         B_g = B_full[:, g * core_n:(g + 1) * core_n]
-        # Bias is compile-time (decision 4), baked as ONE n_passes*core_n-wide
+        # Bias is a compile-time constant, baked as ONE n_passes*core_n-wide
         # ROM (like the weight ROM): group g's REAL bias values live at
         # bias_codes[g*core_n:(g+1)*core_n] -- this can differ per group
-        # (see the RTL's out_grp-indexed lookup, frozen per-frame so the
-        # already-advanced live group counter is never read at emit time).
+        # (see the RTL's out_grp-indexed lookup: the pop-advanced out_grp, not
+        # the live feed counter, selects the emitted frame's group).
         if has_bias and bias_codes is not None:
             biases_g = np.asarray(bias_codes[g * core_n:(g + 1) * core_n], dtype=np.int64)
         else:
@@ -820,7 +817,7 @@ def _gen_all_stimulus_mn(core_m, k, core_n, m_passes, n_passes, base_seed, k_spa
             a_stim, b_stim = [], []
             # The combined-fold emitter always uses the narrow word (one A row /
             # one B column per beat, tile selected by beat index) for EVERY
-            # k_spatial -- including k_spatial==1, where the legacy chunked
+            # k_spatial -- including k_spatial==1, where the chunked
             # pack_a_chunk/pack_b_chunk would instead tile-shift row/col tiles
             # into the same word and overflow the 64-bit a_rows port.
             for pass_idx in range(passes):
@@ -861,8 +858,8 @@ def generate_tb(m, k, n, module_name="gemm_grid_wrapper", seed=42, protocol="cat
             for output before starting the next vector (tests double-buffer
             pipelining). Outputs are checked sequentially by out_last count.
         k_spatial: Number of parallel K partitions (passes over K =
-            ceil(k_chunks/k_spatial)); 1 is today's chunked layout,
-            k_chunks is today's full-K layout, values in between are the
+            ceil(k_chunks/k_spatial)); 1 is the chunked layout,
+            k_chunks is the full-K layout, values in between are the
             general pass-sequenced K-spatial layout.
 
     Returns:
@@ -883,7 +880,7 @@ def generate_tb(m, k, n, module_name="gemm_grid_wrapper", seed=42, protocol="cat
         # Fold-N (FoldAxis="n"): group-aware stimulus -- ONE shared A, ONE
         # shared full-width B sliced by group; overrides num_vectors with
         # fold_n_groups (one vector per group/frame, checked in frame order
-        # by the existing back2back path).
+        # by the back2back path).
         all_a, all_b, all_bias, all_golden, gr, gc, _ = _gen_all_stimulus_fold_n(
             m, k, n, fold_n_groups, seed, k_spatial, fixed_b_full=fixed_B,
             bias_codes=bias_codes, s1=s1, s2=s2, out_width=out_width,

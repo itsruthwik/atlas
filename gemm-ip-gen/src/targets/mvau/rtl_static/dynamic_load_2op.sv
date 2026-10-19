@@ -1,17 +1,16 @@
 /******************************************************************************
- * Forked from FINN finn-rtllib/dynload/hdl/dynamic_load.sv (AMD, BSD-3-Clause)
- * to support two storage/streaming layout modes for the two-operand MVAU
- * dynamic weight loader: two storage/streaming layout modes, chosen so feed_b
- * never needs more than a single arriving wide beat (no reorder buffer).
+ * Forked from FINN finn-rtllib/dynload/hdl/dynamic_load.sv (AMD, BSD-3-Clause).
+ * Loads the B operand of a two-operand MVAU at runtime and replays it to the
+ * MVU weight port. It supports two storage layouts (row-major and column-major
+ * B), and each arriving beat carries one whole B row or column, so no reorder
+ * buffer is needed.
  *
- * ONE FULL B ROW/COLUMN PER BEAT: unlike the original dynamic_load (and this
- * module's earlier revision), the writer never sub-divides an arriving B beat
+ * ONE FULL B ROW/COLUMN PER BEAT: unlike FINN's dynamic_load, the writer never sub-divides an arriving B beat
  * -- ``idat`` carries an ENTIRE B row (Mode A) or column (Mode B) at once, and
  * the writer commits it to every relevant RAM group in the same cycle.  This
  * cuts the load-side beat count from k_pad*NF (Mode A) / n*SF (Mode B) down
- * to k_pad / n -- the aV node of an attention layer, for example, used to be
- * load-bound (load cost == compute cost); now the load finishes in a small
- * fraction of the compute time.
+ * to k_pad / n, so the load takes a small fraction of the compute time (for
+ * example in the aV node of an attention layer).
  *
  * MODE=0 ("row_major", Mode A): storage is NF groups of SIMD physical RAMs,
  *   each RAM word PE-wide, depth SF (address = sf). idat is the whole row:
@@ -21,7 +20,7 @@
  *   group nf's RAM at [lane][sf], for every nf in the same cycle. The writer
  *   counter nest is lane (=simd) fastest, sf slowest -- no nf counter at all.
  *
- * MODE=1 ("col_major", Mode B): the mirror -- storage is SF groups of PE
+ * MODE=1 ("col_major", Mode B): the transpose -- storage is SF groups of PE
  *   physical RAMs, each RAM word SIMD-wide, depth NF (address = nf). idat is
  *   the whole column: SF*SIMD elements, arranged idat[sf][simd] (element
  *   index sf*SIMD+simd). A column arriving at lane=pe, address=nf writes
@@ -32,10 +31,9 @@
  * Both modes produce the identical output word odat[PE-1:0][SIMD-1:0]
  * [WEIGHT_WIDTH-1:0] and identical replay semantics (N_TLS = SF*NF distinct
  * words replayed N_REPS times each, 2-bank ping-pong double buffering). The
- * reader's consumption counter (cons_sfnf, nf-slow/sf-fast) and the 2-bank
- * handshake (ST_WR_*_WAIT vs state_rd) are unchanged from the original
- * dynamic_load; only the write-side counter/RAM-group structure and the
- * overtake guard were reworked for the one-beat-per-row/column write.
+ * reader side (consumption counter cons_sfnf, nf-slow/sf-fast, and the 2-bank
+ * handshake ST_WR_*_WAIT vs state_rd) is the same as FINN's dynamic_load; the
+ * write side and the overtake guard differ.
  *****************************************************************************/
 
 `timescale 1ns/1ps
@@ -138,7 +136,7 @@ end
 // reader's NEXT state: when the reader issues its last read of that bank in this cycle,
 // the read is sampled on this cycle's edge and the writer's first write to the bank lands
 // one edge later, so the old contents are still what the reader gets. Testing the
-// reader's current state instead cost one stall cycle (irdy low) every other node when
+// reader's current state would cost one stall cycle (irdy low) every other node when
 // load and replay take the same number of cycles. state_rd_N depends on state_wr_C only,
 // so there is no combinational loop.
 always_comb begin : NSL_PROC_WR
@@ -196,7 +194,7 @@ end
 // ----------------------------------------------------------------------------
 // Reader
 //
-// cons_sfnf (0..N_TLS-1, nf-slow/sf-fast) is unchanged from the original
+// cons_sfnf (0..N_TLS-1, nf-slow/sf-fast) is the same as in FINN's
 // dynamic_load; it is decomposed into cons_nf = cons_sfnf/SF and
 // cons_sf = cons_sfnf%SF so it can address the split (group, depth-address)
 // RAM organization above:
@@ -205,7 +203,7 @@ end
 //   Mode B: RAM address = cons_nf (into every group's depth-NF RAM);
 //            selected group = cons_sf.
 //
-// Overtake guard: since the writer no longer has a per-group counter, an
+// Overtake guard: since the writer has no per-group counter, an
 // address is simply safe once the writer's single slow counter (curr_addr,
 // which IS the RAM address dimension in both modes) has passed the address
 // being read:
@@ -368,11 +366,11 @@ assign odat = odat_C;
 // lockstep with RdReg (both updated only when ordy) so the group index
 // applied when RdReg's OLD (nonblocking pre-edge) content is copied into
 // odat_ram is the one that was in effect when THAT content was fetched from
-// Ram, one cycle earlier -- i.e. the same read-latency pipeline as the
-// original dynamic_load, just with an extra group dimension muxed in.
+// Ram, one cycle earlier -- i.e. the same read-latency pipeline as FINN's
+// dynamic_load, just with an extra group dimension muxed in.
 //
 // Mode A (MODE==0): NF groups x SIMD lanes, each RAM PE-wide -- identical
-//   physical shape to the original dynamic_load's SIMD RAMs, just split into
+//   physical shape to FINN's dynamic_load SIMD RAMs, just split into
 //   NF independent depth-SF copies instead of one depth-SF*NF RAM.
 // Mode B (MODE==1): SF groups x PE lanes, each RAM SIMD-wide -- the
 //   transpose, split into SF independent depth-NF copies.

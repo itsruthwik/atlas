@@ -23,7 +23,7 @@ def test_requant_identity_and_wrap():
 
 
 def test_requant_floor_trn():
-    # The block only truncates (floor/TRN) now; rounding lives in the bias.
+    # The block only truncates (floor/TRN); rounding lives in the bias.
     assert gold.requant(3, 1) == 1
     assert gold.requant(-3, 1) == -2
     assert gold.requant(1, 1) == 0

@@ -3,8 +3,8 @@
 The weight-stationary shim bakes B (= the GEMM's B^T mapped to the MVU weight
 matrix) into a FINN ``memstream`` whose ``INIT_FILE`` this module generates. The
 layout is exactly what the vendored ``mvu_vvu_axi`` expects on
-``s_axis_weights_tdata``, validated byte-for-byte against a cosim-PASS
-weight-stationary spike:
+``s_axis_weights_tdata``, checked against FINN's
+``make_weight_file`` packing:
 
     memstream line (address)   wmem = nf*SF + sf        (nf outer, sf inner)
     within a WIDTH = PE*SIMD*WW word, weight W[nf*PE+pe][sf*SIMD+s] occupies
@@ -13,8 +13,7 @@ weight-stationary spike:
 
 This reduces FINN's own SIMD-flip + PE-flip + MSB-first hex packing
 (``matrixvectoractivation.make_weight_file``, ``decoupled_verilog_dat``) to the
-same words -- the two flips cancel against the MSB-first emission (proven and
-checked numerically against the spike golden ``fd0202fd...``).
+same words -- the two flips cancel against the MSB-first emission.
 
 Orientation: the MVU computes y[mh] = sum_mw W[mh][mw] * x[mw] with MH=N, MW=K,
 so W[mh][mw] = B[mw][mh], where ``B`` is ``[K, N]`` (hls4ml ``weight_cols[k][n]``)
@@ -64,10 +63,8 @@ def pack_memstream_hex(B, n, k, pe, simd, weight_width, word_bits=None):
 
 # ── Bias codes: one baking, two renderings (C twin static array + Verilog ROM) ─────
 #
-# Moved to ``gemm_ip.biasrom`` (target-agnostic; tensor_slice bakes a bias the
-# same way, at its own intermediate scale) -- re-exported here so every existing
-# `_wpack.bias_acc_codes` / `_wpack.bias_c_decl` / `_wpack.bias_verilog_rom` call
-# site in this target keeps working unchanged.
+# Implemented in ``gemm_ip.biasrom`` (target-agnostic); re-exported for this
+# target's call sites.
 from gemm_ip.biasrom import bias_acc_codes, bias_c_decl, bias_verilog_rom  # noqa: E402,F401
 
 

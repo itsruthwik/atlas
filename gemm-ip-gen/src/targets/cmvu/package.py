@@ -340,10 +340,7 @@ void ${name}_gemm_stream_const_weights(ac_channel<data_T> &a_stream,
     // in_ready, so the HLS schedule cannot depend on any DUT output. One A row
     // is presented every PERIOD calls (compile-time constant) and results are
     // captured by polling out_valid. The trip count is fixed, so Catapult keeps
-    // `en` asserted every call and never inserts handshake wait states -- the
-    // old closed-loop entry let Catapult derive en/core_wen from sampled DUT
-    // signals, which drifted the software and RTL timelines for multi-pass
-    // schedules.
+    // `en` asserted every call and never inserts handshake wait states.
     ac_int<${A_BITS}, false> a_row = 0;
     int rows_in = 0;
     #pragma hls_pipeline_init_interval 1
@@ -448,7 +445,7 @@ ${blackbox_bind}
         out_valid = 0;
         res_row   = 0;
 #else
-        // Behavioral twin: capture the runtime B stream directly in hls4ml's
+        // Behavioral model: capture the runtime B stream directly in hls4ml's
         // own beat format (same layout the RTL wrapper's load FSM consumes --
         // no native-tile reorder), then the same KP*NP + D + 1 result delay
         // as the const-weights model. B is a per-instance runtime operand.
@@ -1316,8 +1313,8 @@ def gen_cmvu_mode1_vtr_model(variant=None):
     instantiates), with ``(* blackbox *)`` and no body.
 
     VTR's front end (parmys/yosys) discards the body and maps instances of
-    this module name to the arch's ``cmvu_mode1`` pb_type -- exactly
-    tensor_slice's ``tensor_slice_int8_atlas.v`` pattern for its hard block.
+    this module name to the arch's ``cmvu_mode1`` pb_type -- the same
+    approach tensor_slice uses for its hard block.
     Unlike that file, this one carries no behavioral twin: Catapult
     csim/SCVerify already has the real vendored ``rtl_static/cmvu_mode1.sv``
     for simulation, so there is nothing this VTR-only file needs to model.
@@ -1397,10 +1394,9 @@ endmodule
 
 
 def _dispatch_condition(item):
-    """Local copy of tensor_slice's dispatch condition -- cmvu is self-contained
-    and must not import from tensor_slice. Prefers the manifest's gemm_ip_id when
-    present; falls back to shape-only matching for synthetic/legacy configs that
-    never got an index assigned."""
+    """Dispatch condition (same rule as tensor_slice; kept local so cmvu does not
+    import tensor_slice). Prefers the manifest's gemm_ip_id when present; falls
+    back to shape-only matching for configs without a gemm_ip_index."""
     shape_condition = (
         f"CONFIG_T::gemm_m == {item['m']} &&\n"
         f"                  CONFIG_T::gemm_k == {item['k']} &&\n"

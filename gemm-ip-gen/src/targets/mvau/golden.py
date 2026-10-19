@@ -1,7 +1,6 @@
 """mvau C twin (blackbox behavioral model) + self-checking csim/cosim testbench.
 
-Both encode the FINN MVU beat protocol for one tile, generalized from a
-cosim-validated SF=NF=1 spike:
+Both encode the FINN MVU beat protocol for one tile:
 
   * activations: ``SF`` beats per input vector (``x[sf*SIMD+simd]``); the replay
     buffer re-streams them ``NF`` times internally.
@@ -31,7 +30,7 @@ def _requant_block(shift, out_width, biased_w, acc_expr, q_var, indent=""):
     all three land on the identical code. The round-half-up constant is NOT added
     here: it is folded into ``acc_expr``'s bias constant upstream (see
     ``weightpack.fold_requant_constants``), so this stage is a plain arithmetic
-    shift, mirroring the RTL wire exactly. ``acc_expr`` is an expression already
+    shift, matching the RTL wire exactly. ``acc_expr`` is an expression already
     at the biased scale (sum + folded bias+round constant, if any); intermediates
     are ``ap_int<biased_w>`` -- the same width the RTL's ``_biased`` wire uses
     (:func:`geometry.requant_width`), so the two are bit-identical by
@@ -66,7 +65,7 @@ def generate_core_twin(shape, func_name="mvau_core", plan=None, baked_weights=No
     weights are baked into the model (no ``w`` stream), matching the memstream the
     RTL bakes. Absent -> the streamed twin (``w`` stream, reserved for two-operand).
 
-    The twin now performs the *whole* per-lane pipeline the RTL requant stage does
+    The twin performs the *whole* per-lane pipeline the RTL requant stage does
     (K-tile sum, bias add, shift + round-half-up + wrap) and emits the already-
     narrow ``out_width``-bit-per-lane beat, matching the shim -- the drain
     downstream (``package.py``) is a pure unpack. ``bias_codes`` (from
@@ -128,9 +127,9 @@ def _ws_core_twin(p, t, func_name, B, bias_codes=None):
     scale), shift + round-half-up + wrap to ``out_width`` -- identical arithmetic
     to the RTL requant stage, same baked bias codes.
 
-    Boundary is now UNPADDED, matching the RTL wrapper and hls4ml's own row
+    The boundary is UNPADDED, matching the RTL wrapper and hls4ml's own row
     widths: ``a`` is one raw ``K_raw*AW``-bit beat (one hls4ml row; zero-padded to
-    ``k_pad`` right here, mirroring the RTL's ``arow_reg``) and ``p`` is one raw
+    ``k_pad`` right here, as the RTL's ``arow_reg`` does) and ``p`` is one raw
     ``N*out_width``-bit beat holding all ``N`` unpadded output columns in order
     (``oc = ti*NTILE_REAL + local_oc``), the N-tile stitching and pad-column drop
     already done -- matching the RTL shim's ``orow_reg``/``p_din``. Padded lanes
@@ -197,16 +196,16 @@ void {func_name}(hls::stream<ap_uint<{AB}> >& a,
 
 
 def _kt_core_twin(p, t, func_name, B, bias_codes=None):
-    """General tiled weight-stationary C twin (nt×gk grid). Boundary is now UNPADDED,
+    """General tiled weight-stationary C twin (nt×gk grid). The boundary is UNPADDED,
     matching the RTL wrapper and hls4ml's own row widths: ``a`` is one raw
     ``K_raw*AW``-bit beat (one hls4ml row; zero-padded to the grid's total ``k_pad``
-    right here, mirroring the RTL's ``arow_reg``) and ``p`` is one raw
+    right here, as the RTL's ``arow_reg`` does) and ``p`` is one raw
     ``N*out_width``-bit beat holding all ``N`` unpadded output columns in order
     (``oc = j*NTILE_REAL + local_oc``), K-tile summed, N-tile stitched, and the
     pad-column drop already done -- matching the RTL shim's ``orow_reg``/``p_din``.
     Tile (j,i) reduces K-slice i (rows ``i*MW_tile..``) for N-slice j
     (cols ``j*NTILE..``); the twin SUMS the ``gk`` K-partials, adds bias, and
-    shift/round/wraps to ``out_width`` right here (mirrors the RTL requant stage's
+    shift/round/wraps to ``out_width`` right here (same as the RTL requant stage's
     K-sum-then-requant order)."""
     PE, SIMD, MW = t["pe"], t["simd"], t["mw"]
     ACCU = t["accu_width"]
@@ -590,7 +589,7 @@ def _ws_tb(p, t, top_name, seed, bias_codes, B, n_nodes=6):
 
     Boundary is UNPADDED (matches the RTL wrapper / hls4ml row widths): the top
     takes one raw ``K_raw*AW``-bit beat in and one raw ``N*out_width``-bit beat out,
-    per vector -- no SF/NF beat splitting at this boundary any more."""
+    per vector -- no SF/NF beat splitting at this boundary."""
     NN = n_nodes
     PE, SIMD, SF, NF = t["pe"], t["simd"], t["sf"], t["nf"]
     AW = t["activation_width"]

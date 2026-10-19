@@ -12,7 +12,7 @@ if _SRC not in sys.path:
     sys.path.insert(0, _SRC)
 from targets.mvau import run_rtl_tests as _rt  # noqa: E402
 
-# Shape/plan-kwargs for each weight-stationary case, mirroring run_rtl_tests.CASES'
+# Shape/plan-kwargs for each weight-stationary case, matching run_rtl_tests.CASES'
 # lambdas -- needed here (independently of xsim) to compute M*SF*NF, the bound on
 # the decoupled handshake's steady-state per-node interval with no idle gap
 # between overlapped nodes.
@@ -57,8 +57,8 @@ def test_mvau_rtl_ws_steady_state_interval(xsim_env, case_name):
     gap: with backpressure off, the steady-state per-node interval (the gap
     between consecutive ap_ready pulses, once the pipeline has filled) should
     be at most M*SF*NF + 2 (the core's own back-to-back throughput plus a
-    couple of cycles of handshake/registration slack) -- not the old
-    IDLE/RUN FSM's M*SF*NF + ~7 (a full re-arm gap after every node)."""
+    couple of cycles of handshake/registration slack) -- an IDLE/RUN FSM
+    would need about M*SF*NF + 7 (a full re-arm gap after every node)."""
     shape, plan_kw = _WS_CASE_PARAMS[case_name]
     plan = _rt._find_case_plan(shape, **plan_kw)
     t = plan["tile"]
@@ -76,11 +76,11 @@ def test_mvau_rtl_ws_steady_state_interval(xsim_env, case_name):
 
 @pytest.mark.parametrize("case_name", list(_2OP_CASE_PARAMS))
 def test_mvau_rtl_2op_steady_state_interval(xsim_env, case_name):
-    """Mirrors test_mvau_rtl_ws_steady_state_interval for the two-operand
+    """Same check as test_mvau_rtl_ws_steady_state_interval for the two-operand
     (dynamic_load_2op) shim: with backpressure off, the steady-state per-node
     interval should be at most max(M*SF*NF, load_beats) + 2, where load_beats
     is the loader's beats/node (k_pad row-major / n col-major -- one whole B
-    row/column per cycle, not the old k_pad*NF / n*SF narrow-sub-beat cost)."""
+    row/column per cycle, not a k_pad*NF / n*SF narrow-sub-beat cost)."""
     shape, mode, plan_kw = _2OP_CASE_PARAMS[case_name]
     plan = _rt._find_case_plan(shape, **plan_kw)
     t = plan["tile"]

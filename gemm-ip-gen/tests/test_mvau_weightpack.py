@@ -1,6 +1,6 @@
 """Unit tests for the mvau memstream weight packer.
 
-Locks the cosim-PASS spike golden (single tile) and cross-checks the multi-tile
+Locks a reference vector for a single-tile 4x4x4 case and cross-checks the multi-tile
 (nf, sf, pe, s) ordering against a numpy reimplementation of FINN's authoritative
 packing (matrixvectoractivation.make_weight_file, decoupled_verilog_dat).
 """
@@ -19,7 +19,7 @@ import weightpack as wp  # noqa: E402
 def _finn_reference(B, n, k, pe, simd, ww):
     """FINN-faithful reference: reshape/transpose/flip pipeline + MSB-first hex.
 
-    B is [K, N]. Mirrors get_hw_compatible_weight_tensor + the decoupled .dat
+    B is [K, N]. Follows get_hw_compatible_weight_tensor + the decoupled .dat
     branch of make_weight_file (SIMD flip, PE flip, MSB-first pack).
     """
     orig = np.asarray(B, dtype=np.int64)          # (MW, MH) = (K, N)
@@ -45,7 +45,7 @@ def _finn_reference(B, n, k, pe, simd, ww):
 
 
 def test_pack_matches_cosim_spike_golden():
-    # A cosim-PASS weight-stationary spike. WS_W[pe][s] used as W[pe][s];
+    # Reference vector for a single-tile 4x4x4 case. WS_W[pe][s] used as W[pe][s];
     # B is [K][N] = W^T, i.e. B[k][n] = WS_W[n][k].
     WS_W = [[1, -2, 2, -4], [-3, 4, -3, 1], [-4, 4, -1, -4], [-3, 2, 2, -3]]
     B = [[WS_W[nn][kk] for nn in range(4)] for kk in range(4)]   # B[k][n]
@@ -54,7 +54,7 @@ def test_pack_matches_cosim_spike_golden():
 
 
 @pytest.mark.parametrize("n,k,pe,simd,ww", [
-    (4, 4, 4, 4, 8),     # single tile (spike shape)
+    (4, 4, 4, 4, 8),     # single tile (reference-vector shape)
     (8, 8, 4, 4, 8),     # NF=2, SF=2 -> exercises nf-outer/sf-inner line order
     (16, 8, 8, 2, 4),    # NF=2, SF=4, 4-bit codes
     (6, 6, 3, 2, 8),     # non-power-of-two folds

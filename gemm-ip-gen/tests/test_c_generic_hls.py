@@ -8,15 +8,17 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-_TARGET_DIR = _REPO_ROOT / "gemm-ip-gen" / "src" / "targets" / "c_generic"
-_TEMP = _REPO_ROOT / "temp_space" / "c_generic"
+_GIG_ROOT = Path(__file__).resolve().parents[1]     # gemm-ip-gen/
+_REPO_ROOT = _GIG_ROOT.parent                          # enclosing checkout, if any
+_TARGET_DIR = _GIG_ROOT / "src" / "targets" / "c_generic"
+_TEMP = Path(tempfile.gettempdir()) / "c_generic"
 
-_SRC = _REPO_ROOT / "gemm-ip-gen" / "src"
+_SRC = _GIG_ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
@@ -62,7 +64,7 @@ def test_ac_type_default_when_unset():
 
 def test_flatten_weights_row_major_false():
     # weight_matrix given as [K][N]; dense_resource's OWN index arithmetic
-    # (traced from the copied RF regime loops -- see hls.py's module
+    # (see hls.py's module
     # docstring) is out-major: index = nn*k+kk, i.e. [n_out][n_in] flattened.
     k, n = 2, 3
     wm = [[1, 2, 3], [4, 5, 6]]  # wm[kk][nn] == W[kk][nn]

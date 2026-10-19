@@ -43,7 +43,7 @@ def test_reuse_factor_snap_matches_generic(rf, k, n):
     c_item = {"name": "l", "gemm_k": k, "gemm_n": n, "reuse_factor": rf}
     g_item = dict(c_item)
     snap_reuse_factor(c_item)
-    # generic's own snapping goes through the same shared helper (step 1); call
+    # generic's own snapping goes through the same shared helper; call
     # it directly here too so this test still means something even if generic's
     # flow.py one day wraps it differently.
     snap_reuse_factor(g_item)

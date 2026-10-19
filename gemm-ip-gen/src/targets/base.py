@@ -1,8 +1,9 @@
 """The Target contract for gemm-ip-gen.
 
-A *target* is one hardblock welded to exactly one HLS tool — one tool per
-hardblock, so there is no hardblock×tool matrix and no shared protocol/shim
-layer. Each target lives in its own directory under ``src/targets/`` and exposes
+A *target* is one hardblock. Each concrete Target implementation is welded to
+exactly one HLS tool (the user-facing ``generic`` name resolves to a Vitis or
+Catapult implementation via the registry), so there is no hardblock×tool matrix
+and no shared protocol/shim layer. Each target lives in its own directory under ``src/targets/`` and exposes
 this interface so the thin framework core (and any tooling) can drive it without
 knowing hardblock specifics. Adding a hardblock is a new ``src/targets/<name>/``
 directory whose ``flow.py`` provides a ``Target`` and a name entry in the
@@ -25,7 +26,7 @@ class Target(ABC):
     weight_layouts = ("column_major",)
 
     #: Per-layer knobs this target consumes out of an ATLASConfig/manifest item,
-    #: declared so callers (run_atlas_flow, `--describe`) never need target-specific
+    #: declared so callers (a driving flow, `--describe`) never need target-specific
     #: knowledge. Each entry is a dict:
     #:   name        ATLASConfig CamelCase key, e.g. "FoldAxis"
     #:   key         manifest/package-cfg snake_case key, e.g. "fold_axis"
