@@ -1,0 +1,16 @@
+{
+ "design": "conv1d",
+ "fingerprint": "95b7ba453b3c515bef7549de05d309db09a2eb809e1ff01238488ac8c28af84f",
+ "method": "eager model(x, training=False)",
+ "frac_bits": 11,
+ "inputs_shape": [
+  64,
+  48,
+  16
+ ],
+ "outputs_shape": [
+  64,
+  47,
+  16
+ ]
+}

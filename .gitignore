@@ -1,0 +1,32 @@
+# experiments/: only the runnable scripts and sources are tracked
+experiments/*
+!experiments/README.md
+!experiments/run_rf1.py
+!experiments/benchmarks/
+!experiments/tools/
+!experiments/rtl-baseline/
+experiments/rtl-baseline/runs/
+
+temp_space/
+temp_gpu/
+vitis_hls.log
+
+ref/
+outputs/
+.venv*/
+*__pycache__*
+.claude/
+docs/gemm-attention-path.md
+local-docs/
+
+
+gemm-ip-gen/temp_space/
+hls4ml/temp_space/
+docs/*.md
+
+configs*
+examples*
+
+# local only: remote VTR batches and cached VPR router lookaheads (VPR computes one when absent)
+vtr/run_vtr_remote.py
+vtr/*.capnp

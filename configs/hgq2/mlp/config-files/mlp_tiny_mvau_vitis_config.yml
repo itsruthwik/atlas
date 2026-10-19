@@ -1,0 +1,24 @@
+# Tiny HGQ2 MLP (7x7 MNIST) — GEMM via mvau target (FINN DSP-packed); dims < 64.
+# HGQ2 model: precision propagates automatically; do NOT set per-layer precision.
+KerasModel: ../keras/mlp_tiny.keras
+InputData: ../data/mlp_tiny_input.dat
+OutputPredictions: ../data/mlp_tiny_output.dat
+Backend: Vitis
+Part: xcve2802-vsvh1760-2MP-e-S
+IOType: io_stream
+ClockPeriod: 5
+OutputDir: mlp_tiny_mvau_vitis
+HLSConfig:
+  Model:
+    ReuseFactor: 1
+    Strategy: GEMM
+    BramFactor: 1000000000
+    TraceOutput: false
+ATLASConfig:
+  Model:
+    Target: mvau
+  LayerName:
+    # head's activation is ufixed<9,3> (unsigned 9-bit), outside the mvau envelope
+    # (<=8b unsigned / <=9b signed); route it to generic instead (same vitis tool).
+    gemm_head:
+      Target: generic

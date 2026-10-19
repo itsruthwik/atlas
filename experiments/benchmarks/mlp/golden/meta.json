@@ -1,0 +1,14 @@
+{
+ "design": "mlp",
+ "fingerprint": "977436586d68420af65d7c5a1feff7c03791d0c883f1f8fd309244edd4315fc4",
+ "method": "eager model(x, training=False)",
+ "frac_bits": 9,
+ "inputs_shape": [
+  64,
+  64
+ ],
+ "outputs_shape": [
+  64,
+  8
+ ]
+}

@@ -1,0 +1,19 @@
+# Tiny fully-quantized HGQ2 MLP (7x7 MNIST) — every GEMM dim < 64 (1x49x32, 1x32x16, 1x16x10).
+# HGQ2 model: precision propagates automatically; do NOT set per-layer precision.
+KerasModel: ../keras/mlp_tiny.keras
+InputData: ../data/mlp_tiny_input.dat
+OutputPredictions: ../data/mlp_tiny_output.dat
+Backend: Vitis
+Part: xcve2802-vsvh1760-2MP-e-S
+IOType: io_stream
+ClockPeriod: 5
+OutputDir: mlp_tiny_gemm_vitis
+HLSConfig:
+  Model:
+    ReuseFactor: 1
+    Strategy: GEMM
+    BramFactor: 1000000000
+    TraceOutput: false
+ATLASConfig:
+  Model:
+    Target: generic

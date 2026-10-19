@@ -1,0 +1,15 @@
+# Tiny HGQ2 MLP (7x7 MNIST) — native hls4ml Vitis io_stream BASELINE (no GEMM IP).
+KerasModel: ../keras/mlp_tiny.keras
+InputData: ../data/mlp_tiny_input.dat
+OutputPredictions: ../data/mlp_tiny_output.dat
+Backend: Vitis
+Part: xcve2802-vsvh1760-2MP-e-S
+IOType: io_stream
+ClockPeriod: 5
+OutputDir: mlp_tiny_baseline_vitis
+HLSConfig:
+  Model:
+    ReuseFactor: 1
+    Strategy: Latency
+    BramFactor: 1000000000
+    TraceOutput: false
