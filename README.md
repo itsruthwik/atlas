@@ -26,8 +26,7 @@ side owns each decision, and where the two currently disagree.
 | `hls4ml-gemm/test/pytest/test_catapult_gemm.py` | smoke test: Dense / Conv1D / Conv2D codegen through the Catapult GEMM-IP path |
 | [`run_atlas_flow.py`](run_atlas_flow.py) | end-to-end driver: hls4ml config in, hls4ml + gemm-ip-gen + backend build + VTR out ([`docs/run_atlas_flow.md`](docs/run_atlas_flow.md)) |
 | [`vtr/`](vtr/) | VTR architecture XMLs (one fabric per hard-block target), cached router lookaheads, `run_vtr.py` and the batch runner `run_vtr_remote.py` |
-| `configs/` | ready-to-run hls4ml configs, `hgq2/` (Keras-3) and `qkeras/` (Keras-2 legacy) |
-| `example/` | live-model scripts (`mlp3.py`, `cnn.py`, `mha.py`, `transformer.py`, ...) |
+| `example/` | live-model scripts and ready-to-run hls4ml configs |
 | `scripts/` | helpers used by the runner (`fifo_auto.py`, `dataflow_trace.py`, `map_fifo_depths.py`) |
 
 ## Quickstart
@@ -57,25 +56,25 @@ each dumps the pre-codegen graph by default and runs the full flow with `--flow`
 ## Running a config through the flow
 
 `run_atlas_flow.py` drives a design from a standard hls4ml config (YAML/JSON). The
-`configs/` tree carries ready-to-run MLP configs for both frontends — pick the frontend's
+`example/configs/` carries ready-to-run MLP configs for both frontends — pick the frontend's
 venv, and select the frontend with `-k3` (HGQ2, default) or `-k2` (QKeras legacy):
 
 HGQ2 (Keras-3) — `.venv`, `-k3`:
 
 ```bash
 # Vitis baseline (native hls4ml io_stream, no GEMM IP)
-.venv/bin/python run_atlas_flow.py --config configs/hgq2/mlp/config-files/mlp_tiny_baseline_vitis_config.yml
+.venv/bin/python run_atlas_flow.py --config example/configs/hgq2/mlp/config-files/mlp_tiny_baseline_vitis_config.yml
 # GEMM via the mvau target, Vitis
-.venv/bin/python run_atlas_flow.py --config configs/hgq2/mlp/config-files/mlp_tiny_mvau_vitis_config.yml
+.venv/bin/python run_atlas_flow.py --config example/configs/hgq2/mlp/config-files/mlp_tiny_mvau_vitis_config.yml
 ```
 
 QKeras (Keras-2 legacy) — `.venv-keras2`, `-k2`:
 
 ```bash
 # Vitis baseline (native hls4ml io_stream, no GEMM IP)
-.venv-keras2/bin/python run_atlas_flow.py -k2 --config configs/qkeras/mlp/config-files/mlp_baseline_vitis_config.yml
+.venv-keras2/bin/python run_atlas_flow.py -k2 --config example/configs/qkeras/mlp/config-files/mlp_baseline_vitis_config.yml
 # GEMM via the mvau target, Vitis
-.venv-keras2/bin/python run_atlas_flow.py -k2 --config configs/qkeras/mlp/config-files/mlp_mvau_vitis_config.yml
+.venv-keras2/bin/python run_atlas_flow.py -k2 --config example/configs/qkeras/mlp/config-files/mlp_mvau_vitis_config.yml
 ```
 
 The runner takes a config and a handful of flags (all but `--config` optional):
