@@ -125,7 +125,7 @@ CATAPULT_CONFIG = {
 
 # tensor_slice variant: its two-operand stream glue (gemm_ip_stream_buffered_b) takes B as
 # column-major K-width beats and buffers all N columns before the run, so QK / aV keep
-# SecondOperandRowMajor False there (mvau needs True for aV: row-major K-row beats).
+# SecondOperandRowMajor False there (a row-by-row B loader would need True for aV).
 CATAPULT_TS_CONFIG = {
     'HLSConfig': {
         'Model': {
@@ -193,16 +193,6 @@ CATAPULT_CMVU_CONFIG = {
 # cmvu takes a row-major B, so aV reads V directly (tensor_slice needs column-major V^T).
 CATAPULT_CMVU_CONFIG['HLSConfig']['LayerName']['mha_aV']['SecondOperandRowMajor'] = True
 CATAPULT_CMVU_CONFIG['HLSConfig']['Model']['ReuseFactor'] = 1
-# sop4 target (sum-of-4 dot-product blocks) on the cmvu HLS side; QK and aV take B at run time.
-CATAPULT_SOP4_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'sop4'},
-        'LayerName': {l: {'KFold': 1, 'NFold': 1} for l in
-                      ('mha_query', 'mha_key', 'mha_value', 'mha_attention_output', 'mha_QK_h0', 'mha_aV_h0')},
-    },
-}
-
 # Larger cmvu blocks (cmvu_v2, cmvu_v3) on the cmvu HLS side; every GEMM fully spatial.
 _GEMMS = ('mha_query', 'mha_key', 'mha_value', 'mha_attention_output', 'mha_QK_h0', 'mha_aV_h0')
 CATAPULT_CMVU_V2_CONFIG = {

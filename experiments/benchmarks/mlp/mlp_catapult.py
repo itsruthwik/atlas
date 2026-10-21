@@ -165,19 +165,6 @@ CATAPULT_CMVU_V3_CONFIG = {
     },
 }
 
-# sop4, fully spatial.
-CATAPULT_SOP4_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'sop4'},
-        'LayerName': {
-            'mlp1': {'KFold': 1, 'NFold': 1},
-            'mlp2': {'KFold': 1, 'NFold': 1},
-            'mlp3': {'KFold': 1, 'NFold': 1},
-        },
-    },
-}
-
 if __name__ == "__main__":
     sys.path.insert(0, str(REPO_ROOT))
     from experiments.tools.atlas_example import main

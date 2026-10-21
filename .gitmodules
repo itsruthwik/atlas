@@ -1,7 +1,7 @@
 [submodule "gemm-ip-gen"]
 	path = gemm-ip-gen
 	url = https://github.com/itsruthwik/gemm-ip-gen.git
-	branch = atlas
+	branch = clean
 [submodule "HGQ2"]
 	path = HGQ2
 	url = https://github.com/itsruthwik/HGQ2.git
@@ -9,4 +9,4 @@
 [submodule "hls4ml-gemm"]
 	path = hls4ml-gemm
 	url = https://github.com/itsruthwik/hls4ml-gemm.git
-	branch = atlas
+	branch = clean

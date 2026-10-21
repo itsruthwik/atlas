@@ -29,7 +29,7 @@ RUNS = HERE / 'runs'
 sys.path.insert(0, str(REPO_ROOT / 'vtr'))
 
 MODELS = ['mlp', 'cnn', 'transformer']
-ARCHS = ['sop4', 'cmvu', 'tensor_slice']     # each also names its VTR fabric
+ARCHS = ['cmvu', 'tensor_slice']     # each also names its VTR fabric
 SEEDS = (2, 3, 4)
 
 

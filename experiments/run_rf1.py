@@ -1,6 +1,6 @@
 """Run every RF 1 experiment: each benchmark through each flow, outputs in experiments/runs/<design>/.
 
-    python experiments/run_rf1.py                       # all 7 designs x 8 flows
+    python experiments/run_rf1.py                       # all 7 designs x 7 flows
     python experiments/run_rf1.py --designs fc,mlp --flows catapult-cmvu,vitis-gemm
     python experiments/run_rf1.py --jobs 4 -- --no-cosim  # args after -- go to every HLS run
     python experiments/run_rf1.py --dry-run
@@ -25,14 +25,13 @@ sys.path.insert(0, str(REPO_ROOT / 'vtr'))
 from experiments.tools.vtr_seeds import SEEDS, vtr  # noqa: E402
 
 DESIGNS = ['fc', 'conv1d', 'conv2d', 'mlp', 'cnn', 'attention', 'transformer']
-# flow -> (backend script, project dir, VTR fabric); the baseline is placed on the sop4 (base) fabric
+# flow -> (backend script, project dir, VTR fabric); the baseline is placed on the base complex-DSP fabric
 FLOWS = {
-    'catapult':         ('catapult', 'prj_catapult',         'sop4'),
+    'catapult':         ('catapult', 'prj_catapult',         'base'),
     'catapult-gemm':    ('catapult', 'prj_catapult_gemm',    'tensor_slice'),
     'catapult-cmvu':    ('catapult', 'prj_catapult_cmvu',    'cmvu'),
     'catapult-cmvu-v2': ('catapult', 'prj_catapult_cmvu_v2', 'cmvu_v2'),
     'catapult-cmvu-v3': ('catapult', 'prj_catapult_cmvu_v3', 'cmvu_v3'),
-    'catapult-sop4':    ('catapult', 'prj_catapult_sop4',    'sop4'),
     'vitis':            ('vitis',    'prj_vitis',            None),
     'vitis-gemm':       ('vitis',    'prj_vitis_gemm',       None),
 }

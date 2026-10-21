@@ -35,12 +35,11 @@ experiments/
 | catapult | `_catapult.py` | hls4ml baseline |
 | catapult-gemm | `_catapult.py` | tensor_slice |
 | catapult-cmvu, -cmvu-v2, -cmvu-v3 | `_catapult.py` | cmvu 4x8, 8x8, 16x8 |
-| catapult-sop4 | `_catapult.py` | sop4 |
 | vitis | `_vitis.py` | hls4ml baseline (Vivado impl) |
-| vitis-gemm | `_vitis.py` | mvau (Vivado impl) |
+| vitis-gemm | `_vitis.py` | generic GEMM IP (Vivado impl) |
 
 Inter-layer FIFOs are sized from simulation by default (`--no-fifo-auto` to disable). `run_rf1.py` places
-and routes each Catapult run with VTR on its fabric (the baseline on the sop4 base fabric): one full flow,
+and routes each Catapult run with VTR on its fabric (the baseline on the base complex-DSP fabric): one full flow,
 then VPR on the same netlist for placement seeds 2, 3 and 4 (`--seeds`). Results go to the project's
 `results.json` (`vtr_by_arch`, `vtr_by_arch_seeds`); the reported numbers are the seed mean.
 
@@ -75,16 +74,13 @@ RF 1 runs and, on the MVE fabrics, the same VTR flow and seeds.
 |---|---|---|---|
 | mve_shape | `gemm`, M 16, K x N = 512: K 4, 8, 16, 32, 64, 128 | 6 per target | cmvu, cmvu_v2, cmvu_v3 (MVE-4, -8, -16) |
 | mve_fold | `gemm`, 16 x 128 x 64, ReuseFactor 1, 2, 4, 8, every KFold x NFold split | 10 per target | cmvu, cmvu_v2, cmvu_v3 |
-| dsp58_rf | `fc48`, Dense 48 -> 16, ReuseFactor 1, 2, 3, 4, 6 | 5 per target | hls4ml (Latency at RF 1, Resource above), mvau (PE 16, SIMD 48 / RF) |
 
 `gemm` (Catapult) takes its shape from `--set M=.. --set K=.. --set N=..` and has one golden per shape;
-its weights, bias and test inputs are seeded random 8-bit values. `fc48` (Vitis) reports, besides
-resources and Fmax, how many DSP58s run in the dot-product mode (`dsp58_dot`, from the routed design).
+its weights, bias and test inputs are seeded random 8-bit values.
 
 ```bash
 .venv/bin/python experiments/run_sweeps.py mve_shape --jobs 6
 .venv/bin/python experiments/run_sweeps.py mve_fold --targets cmvu --points rf4-k2n2
-.venv/bin/python experiments/run_sweeps.py dsp58_rf --jobs 5
 .venv/bin/python experiments/run_sweeps.py mve_fold --collect     # CSV only, from finished points
 ```
 

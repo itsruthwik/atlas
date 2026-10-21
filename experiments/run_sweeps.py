@@ -2,18 +2,15 @@
 
     python experiments/run_sweeps.py mve_shape                 # 6 GEMM shapes x 3 MVE variants, with VTR
     python experiments/run_sweeps.py mve_fold --targets cmvu   # every KFold x NFold split at RF 1/2/4/8
-    python experiments/run_sweeps.py dsp58_rf --jobs 5         # FC 48 -> 16 at RF 1-6, hls4ml and mvau, Vivado
     python experiments/run_sweeps.py mve_fold --dry-run
     python experiments/run_sweeps.py mve_shape --collect       # write runs/sweeps/mve_shape.csv only
-    python experiments/run_sweeps.py dsp58_rf -- --no-impl     # args after -- go to every HLS run
+    python experiments/run_sweeps.py mve_fold -- --no-cosim    # args after -- go to every HLS run
 
 Sweeps:
   mve_shape  GEMM M 16, K x N = 512 from 4 x 128 (wide) to 128 x 4 (tall), RF 1, on cmvu, cmvu_v2, cmvu_v3
              (MVE-4, MVE-8, MVE-16).
   mve_fold   GEMM M 16 x K 128 x N 64 at ReuseFactor 1, 2, 4 and 8, every split of the ReuseFactor into
              KFold x NFold, on the same three variants.
-  dsp58_rf   Dense 48 -> 16 at ReuseFactor 1, 2, 3, 4 and 6 on Vitis: the hls4ml baseline (Latency at RF 1,
-             Resource above) and mvau (PE 16, SIMD 48 / RF).
 
 Each point is `python -m experiments.benchmarks.<d>.<d>_<backend> --flow <flow> ...` (tools/atlas_example.py),
 in runs/sweeps/<sweep>/<target>/<point>/ with its log next to it. The MVE points then go through VTR on their
@@ -38,7 +35,6 @@ from experiments.tools.vtr_seeds import SEEDS, vtr  # noqa: E402
 
 MVE = {'cmvu': 'catapult-cmvu', 'cmvu_v2': 'catapult-cmvu-v2', 'cmvu_v3': 'catapult-cmvu-v3'}
 GEMM = 'experiments.benchmarks.gemm.gemm_catapult'
-FC48 = 'experiments.benchmarks.fc48.fc48_vitis'
 MWTA_MM2 = 33864e-12        # VTR's minimum-width transistor area, in mm^2 on the 22nm fabrics
 
 
@@ -65,15 +61,7 @@ def mve_fold():
                                                           '--fold', f'LayerName.gemm.NFold={nf}'])
 
 
-def dsp58_rf():
-    for rf in (1, 2, 3, 4, 6):
-        yield dict(target='hls4ml', point=f'rf{rf}', module=FC48, flow='vitis', fabric=None, macs=48 * 16,
-                   args=['--rf', str(rf), '--hls', f"Model.Strategy={'Latency' if rf == 1 else 'Resource'}"])
-        yield dict(target='mvau', point=f'rf{rf}', module=FC48, flow='vitis-gemm', fabric=None, macs=48 * 16,
-                   args=['--rf', str(rf), '--fold', 'LayerName.fc.PE=16', '--fold', f'LayerName.fc.SIMD={48 // rf}'])
-
-
-SWEEPS = {'mve_shape': mve_shape, 'mve_fold': mve_fold, 'dsp58_rf': dsp58_rf}
+SWEEPS = {'mve_shape': mve_shape, 'mve_fold': mve_fold}
 NO_RTL_ARGS = ('--csim-only', '--codegen-only', '--graph-only')
 
 
@@ -128,11 +116,7 @@ def vivado_row(prj, r):
     impl = r.get('impl') or {}
     row = dict(fmax_mhz=round(impl['fmax_mhz'], 1) if impl.get('fmax_mhz') else None,
                wns_ns=impl.get('wns_ns'), lut=impl.get('lut'), ff=impl.get('ff'), bram=impl.get('bram'),
-               dsp58=impl.get('dsp'))
-    cells = prj / 'impl' / 'dsp_cells.csv'
-    if cells.exists():
-        modes = [c['DSP_MODE'] for c in csv.DictReader(open(cells))]
-        row['dsp58_dot'] = sum(m == 'INT8' for m in modes)
+               dsp=impl.get('dsp'))
     return row
 
 

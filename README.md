@@ -62,8 +62,8 @@ HGQ2 (Keras-3) — `.venv`, `-k3`:
 ```bash
 # Vitis baseline (native hls4ml io_stream, no GEMM IP)
 .venv/bin/python run_atlas_flow.py --config example/configs/hgq2/mlp/config-files/mlp_tiny_baseline_vitis_config.yml
-# GEMM via the mvau target, Vitis
-.venv/bin/python run_atlas_flow.py --config example/configs/hgq2/mlp/config-files/mlp_tiny_mvau_vitis_config.yml
+# GEMM via the generic target, Vitis
+.venv/bin/python run_atlas_flow.py --config example/configs/hgq2/mlp/config-files/mlp_tiny_gemm_vitis_config.yml
 ```
 
 QKeras (Keras-2 legacy) — `.venv-keras2`, `-k2`:
@@ -71,8 +71,8 @@ QKeras (Keras-2 legacy) — `.venv-keras2`, `-k2`:
 ```bash
 # Vitis baseline (native hls4ml io_stream, no GEMM IP)
 .venv-keras2/bin/python run_atlas_flow.py -k2 --config example/configs/qkeras/mlp/config-files/mlp_baseline_vitis_config.yml
-# GEMM via the mvau target, Vitis
-.venv-keras2/bin/python run_atlas_flow.py -k2 --config example/configs/qkeras/mlp/config-files/mlp_mvau_vitis_config.yml
+# GEMM via the generic target, Vitis
+.venv-keras2/bin/python run_atlas_flow.py -k2 --config example/configs/qkeras/mlp/config-files/mlp_gemm_vitis_config.yml
 ```
 
 The runner takes a config and a handful of flags (all but `--config` optional):
@@ -114,7 +114,7 @@ names which gemm-ip-gen target generates the IP:
 ```yaml
 ATLASConfig:
   Model:
-    Target: tensor_slice        # tensor_slice | generic | mvau | cmvu | cmvu_v2 | cmvu_v3 | sop4 — model-wide default
+    Target: tensor_slice        # tensor_slice | generic | cmvu | cmvu_v2 | cmvu_v3 — model-wide default
     Backend: catapult         # model-level; the run backend / tool source of truth
   LayerName:
     attn_qk:
@@ -138,16 +138,13 @@ The registered gemm-ip-gen targets (`python -m gemm_ip --list-targets`):
 |---|---|---|---|
 | `generic` | resource-only soft-logic kernel (no hardblock) | Vitis or Catapult | none |
 | `tensor_slice` | INT8 tensor-slice systolic block | Catapult | tensor_slice (default fabric) |
-| `mvau` | DSP58 dot product mode | Vitis | n/a (Vitis) |
 | `cmvu` | `cmvu_mode1` block, 4 (K) x 8 (N) | Catapult | `cmvu` |
 | `cmvu_v2` | same block, 8 x 8 | Catapult | `cmvu_v2` |
 | `cmvu_v3` | same block, 16 x 8 | Catapult | `cmvu_v3` |
-| `sop4` | `int_sop_accum_4` 4-product (9x9) dot-product block | Catapult | base complex-DSP fabric (sum-of-4 accum mode) |
 
-`cmvu*` and `sop4` take required `KFold` / `NFold` per-layer knobs (K / N temporal pass counts;
+`cmvu*` take required `KFold` / `NFold` per-layer knobs (K / N temporal pass counts;
 `1` = fully spatial) instead of `ReuseFactor` / `FoldAxis`; they are stream-interface only. See
-[`gemm-ip-gen/src/targets/cmvu/README.md`](gemm-ip-gen/src/targets/cmvu/README.md) and
-[`gemm-ip-gen/src/targets/sop4/README.md`](gemm-ip-gen/src/targets/sop4/README.md).
+[`gemm-ip-gen/src/targets/cmvu/README.md`](gemm-ip-gen/src/targets/cmvu/README.md).
 A design may use one hard-block target (plus `generic` layers), except `tensor_slice` + `cmvu`,
 which share a mixed fabric; any other mix of hard-block targets is rejected at the VTR step.
 
@@ -157,6 +154,6 @@ Each component carries its own license:
 
 | Component | License |
 |---|---|
-| [`gemm-ip-gen/`](gemm-ip-gen/) | Apache-2.0 ([`LICENSE`](gemm-ip-gen/LICENSE)); the FINN RTL it includes is BSD-3-Clause ([`NOTICE`](gemm-ip-gen/NOTICE)) |
+| [`gemm-ip-gen/`](gemm-ip-gen/) | Apache-2.0 ([`LICENSE`](gemm-ip-gen/LICENSE)) |
 | [`hls4ml-gemm/`](hls4ml-gemm/) | Apache-2.0 ([`LICENSE`](hls4ml-gemm/LICENSE)) |
 | [`HGQ2/`](HGQ2/) | LGPL-3.0 ([`LICENSE`](HGQ2/LICENSE)) |

@@ -61,8 +61,8 @@ VITIS_CONFIG = {
     },
 }
 
-# Strategy GEMM routes the Dense layer to the GEMM IP (mvau target).
-VITIS_MVAU_CONFIG = {
+# Strategy GEMM routes the Dense layer to the GEMM IP (generic target).
+VITIS_GEMM_CONFIG = {
     'HLSConfig': {
         'Model': {
             # Keep GEMM IP edges packed: no separate pack/unpack process.
@@ -75,11 +75,7 @@ VITIS_MVAU_CONFIG = {
             'fc': {'Strategy': 'GEMM'},
         },
     },
-    'ATLASConfig': {
-        # RF 1: every GEMM fully unrolled (PE = N, SIMD = K).
-        'Model': {'Backend': 'vitis', 'Target': 'mvau', 'FoldAxis': 'k'},
-        'LayerName': {'fc': {'PE': 16, 'SIMD': 64}},
-    },
+    'ATLASConfig': {'Model': {'Backend': 'vitis', 'Target': 'generic'}},
 }
 
 

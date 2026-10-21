@@ -221,9 +221,9 @@ VITIS_CONFIG = {
     },
 }
 
-# GEMM IP config (mvau on Vitis): every GEMM unfolded. QK's B is col-major, aV's B row-major.
+# GEMM IP config (generic target on Vitis): every GEMM unfolded. QK's B is col-major, aV's B row-major.
 # fifo-auto sizes the residual skip edge, which reconverges after the attention chain.
-VITIS_MVAU_CONFIG = {
+VITIS_GEMM_CONFIG = {
     'HLSConfig': {
         'Model': {
             # Keep GEMM IP edges packed: neighbours read/write the IP's packed beat in their own
@@ -256,22 +256,7 @@ VITIS_MVAU_CONFIG = {
             'ffn2': {'Strategy': 'GEMM'},
         },
     },
-    'ATLASConfig': {
-        # All GEMMs run unfolded (PE = N, SIMD = K). Keys are gemm-node names; (M, K, N) per node.
-        'Model': {'Backend': 'vitis', 'Target': 'mvau', 'FoldAxis': 'k'},
-        'LayerName': {
-            'gemm_mha_query': {'PE': 16, 'SIMD': 16},             # 16, 16, 16
-            'gemm_mha_key': {'PE': 16, 'SIMD': 16},               # 16, 16, 16
-            'gemm_mha_value': {'PE': 16, 'SIMD': 16},             # 16, 16, 16
-            'gemm_mha_QK_h0': {'PE': 16, 'SIMD': 8},              # 16, 8, 16
-            'gemm_mha_QK_h1': {'PE': 16, 'SIMD': 8},
-            'gemm_mha_aV_h0': {'PE': 8, 'SIMD': 16},              # 16, 16, 8
-            'gemm_mha_aV_h1': {'PE': 8, 'SIMD': 16},
-            'gemm_mha_attention_output': {'PE': 16, 'SIMD': 16},  # 16, 16, 16
-            'gemm_ffn1': {'PE': 32, 'SIMD': 16},                  # 16, 16, 32
-            'gemm_ffn2': {'PE': 16, 'SIMD': 32},                  # 16, 32, 16
-        },
-    },
+    'ATLASConfig': {'Model': {'Backend': 'vitis', 'Target': 'generic'}},
 }
 
 

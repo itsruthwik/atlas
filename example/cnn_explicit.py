@@ -4,7 +4,7 @@
 Same model as cnn.py, but every precision is pinned by hand instead of leaning
 on HGQ2 / flow defaults: explicit KBI quantizer configs, per-layer accum pins,
 bit_exact, clock and reuse factor, a named FPGA part, and an explicit ATLASConfig
-(mvau target for the GEMM convs). Use this when you want the numerics fixed and
+(generic target for the GEMM convs). Use this when you want the numerics fixed and
 reproducible; cnn.py is the minimal version.
 
     input(16,16,3) -> QConv2D(8,3x3) -relu-> QConv2D(16,3x3) -relu-> QMaxPool2D(2)
@@ -109,10 +109,9 @@ HLS_CONFIG = {
     },
 }
 
-# ATLASConfig: mvau target for the GEMM convs, folding the K side (SIMD) with ReuseFactor.
+# ATLASConfig: generic target for the GEMM convs.
 ATLAS_CONFIG = {
-    'Model': {'Backend': 'vitis', 'Target': 'mvau'},
-    'LayerName': {c: {'FoldAxis': 'k'} for c in CONVS},
+    'Model': {'Backend': 'vitis', 'Target': 'generic'},
 }
 
 

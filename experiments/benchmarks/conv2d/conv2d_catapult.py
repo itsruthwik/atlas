@@ -122,15 +122,6 @@ CATAPULT_CMVU_CONFIG = {
     },
 }
 
-# sop4 reuses the cmvu HLSConfig.
-CATAPULT_SOP4_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'sop4'},
-        'LayerName': {'conv': {'KFold': 1, 'NFold': 1}},
-    },
-}
-
 # cmvu v2/v3: the cmvu config with the target switched.
 CATAPULT_CMVU_V2_CONFIG = {
     'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),

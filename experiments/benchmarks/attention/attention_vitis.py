@@ -119,9 +119,9 @@ VITIS_CONFIG = {
     },
 }
 
-# GEMM IP config (mvau on Vitis, io_stream), RF 1: every GEMM fully unrolled. QK's B (K) is
+# GEMM IP config (generic target on Vitis, io_stream), RF 1: every GEMM fully unrolled. QK's B (K) is
 # col-major, aV's B (V) row-major, so neither needs a transpose.
-VITIS_MVAU_CONFIG = {
+VITIS_GEMM_CONFIG = {
     'HLSConfig': {
         'Model': {
             # Keep GEMM IP edges packed: neighbours read/write the IP's packed beat in their own
@@ -150,17 +150,7 @@ VITIS_MVAU_CONFIG = {
             },
         },
     },
-    'ATLASConfig': {
-        'Model': {'Backend': 'vitis', 'Target': 'mvau', 'FoldAxis': 'n'},
-        'LayerName': {
-            'mha_query': {'PE': 24, 'SIMD': 24},
-            'mha_key': {'PE': 24, 'SIMD': 24},
-            'mha_value': {'PE': 24, 'SIMD': 24},
-            'mha_QK_h0': {'PE': 12, 'SIMD': 24},
-            'mha_aV_h0': {'PE': 24, 'SIMD': 12},
-            'mha_attention_output': {'PE': 24, 'SIMD': 24},
-        },
-    },
+    'ATLASConfig': {'Model': {'Backend': 'vitis', 'Target': 'generic'}},
 }
 
 

@@ -90,8 +90,8 @@ VITIS_CONFIG = {
     },
 }
 
-# GEMM IP (mvau target); im2col reuse factor 1 so its loops unroll.
-VITIS_MVAU_CONFIG = {
+# GEMM IP (generic target); im2col reuse factor 1 so its loops unroll.
+VITIS_GEMM_CONFIG = {
     'HLSConfig': {
         'Model': {
             # Keep GEMM IP edges packed: neighbours read/write the IP's packed beat in their own
@@ -110,15 +110,7 @@ VITIS_MVAU_CONFIG = {
             'im2col_conv2': {'ReuseFactor': 1},
         },
     },
-    'ATLASConfig': {
-        # Fully unrolled: PE = N, SIMD = K.
-        'Model': {'Backend': 'vitis', 'Target': 'mvau', 'FoldAxis': 'k'},
-        'LayerName': {
-            'conv1': {'PE': 4, 'SIMD': 36},     # M 100, K 36, N 4
-            'conv2': {'PE': 8, 'SIMD': 36},     # M 64,  K 36, N 8
-            'dense': {'PE': 6, 'SIMD': 8},      # M 1,   K 8,  N 6
-        },
-    },
+    'ATLASConfig': {'Model': {'Backend': 'vitis', 'Target': 'generic'}},
 }
 
 

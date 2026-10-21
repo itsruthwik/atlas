@@ -80,8 +80,8 @@ VITIS_CONFIG = {
     },
 }
 
-# GEMM IP (mvau target), fully unrolled.
-VITIS_MVAU_CONFIG = {
+# GEMM IP (generic target), fully unrolled.
+VITIS_GEMM_CONFIG = {
     'HLSConfig': {
         'Model': {
             # Keep GEMM IP edges packed: neighbours read/write the IP's packed beat in their own
@@ -97,15 +97,7 @@ VITIS_MVAU_CONFIG = {
             'mlp3': {'Strategy': 'GEMM'},
         },
     },
-    'ATLASConfig': {
-        # RF 1: every GEMM fully unrolled (PE = N, SIMD = K).
-        'Model': {'Backend': 'vitis', 'Target': 'mvau', 'FoldAxis': 'k'},
-        'LayerName': {
-            'mlp1': {'PE': 32, 'SIMD': 64},     # K 64, N 32
-            'mlp2': {'PE': 16, 'SIMD': 32},     # K 32, N 16
-            'mlp3': {'PE': 8, 'SIMD': 16},      # K 16, N 8
-        },
-    },
+    'ATLASConfig': {'Model': {'Backend': 'vitis', 'Target': 'generic'}},
 }
 
 

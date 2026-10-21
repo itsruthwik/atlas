@@ -42,16 +42,15 @@ CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu.xml"
 # blackbox stub, resource token and cascade direct work unchanged.
 CMVU_V2_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v2.xml"
 CMVU_V3_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v3.xml"
-SOP4_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.xml"
+# The base complex-DSP fabric, with no GEMM hard block: where the soft-logic baselines go.
+BASE_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.xml"
 TS_CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.ts_cmvu.xml"
 ARCH_BY_TARGET = {
     "tensor_slice": DEFAULT_ARCH,
     "cmvu": CMVU_ARCH,
     "cmvu_v2": CMVU_V2_ARCH,
     "cmvu_v3": CMVU_V3_ARCH,
-    # sop4 maps int_sop_accum_4 onto the complex DSP's 9x9 sum-of-4 accum mode
-    # (dsp_top, cascaded by dsp_out_chain) of the base fabric.
-    "sop4": SOP4_ARCH,
+    "base": BASE_ARCH,
     # Mixed fabric for designs with tensor_slice and cmvu layers (210 TS + 840 CMVU 4x8).
     "ts_cmvu": TS_CMVU_ARCH,
 }
@@ -67,10 +66,6 @@ ARCH_BY_TARGET = {
 # "Module `cmvu_regbank' ... is not part of the design", not the intended
 # "no cmvu_mode1 hard block" failure.
 CMVU_VENDORED_EXCLUDE = ("cmvu_mode1.sv", "cmvu_w_mem.sv")
-
-# sop4's vendored hard block body: VTR must only see its blackbox stub
-# (int_sop_accum_4_vtr_blackbox.sv), never the behavioral model.
-SOP4_VENDORED_EXCLUDE = ("int_sop_accum_4.sv",)
 
 # VPR --write_block_usage files. VPR runs in run_dir/temp, so the relative names land
 # there, and -delete_intermediate_files leaves .json alone.
@@ -108,7 +103,7 @@ def preprocess(concat_rtl, out_v):
 # head only to ignore its dangling cascade_in, which changes nothing VTR cares
 # about (the arch block is identical either way), so the override is commented
 # out before the netlist reaches VTR.
-HARD_BLOCK_MODULES = ("cmvu_mode1", "tensor_slice_int8_atlas", "int_sop_accum_4")
+HARD_BLOCK_MODULES = ("cmvu_mode1", "tensor_slice_int8_atlas")
 
 
 # The cmvu wrapper feeds its hard blocks a gated clock (an integrated clock gate:
@@ -173,8 +168,7 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
     vtr_flow = os.environ.get("VTR_FLOW_OVERRIDE") or str(
         vtr_root / "vtr_flow" / "scripts" / "run_vtr_flow.py")
 
-    exclude_names = {f"{top}.v", "tensor_slice_int8_atlas.v", *CMVU_VENDORED_EXCLUDE,
-                     *SOP4_VENDORED_EXCLUDE}
+    exclude_names = {f"{top}.v", "tensor_slice_int8_atlas.v", *CMVU_VENDORED_EXCLUDE}
     includes = []
     for pattern in ("*.v", "*.sv"):
         for v in sorted(design_v.parent.glob(pattern)):

@@ -965,7 +965,7 @@ def _run_vivado_impl(prj, part, hls_config):
 
 
 # OOC synth/place/route + timing/util report. Run from syn/verilog for relative
-# $readmemh (FINN memstream weight .dat use absolute paths).
+# $readmemh (weight .dat files are referenced by absolute path).
 _VIVADO_IMPL_TCL = r"""
 set outdir [lindex $argv 0]
 foreach f [glob -nocomplain *.v]  {{ read_verilog     $f }}
@@ -1510,7 +1510,7 @@ def _design_gemm_targets(prj):
 # opposed to "generic", which is soft logic and needs none). A design mixing
 # two of these can't pick a single arch.
 # The cmvu variants (4 x 8, 8 x 8, 16 x 8 blocks) are separate fabrics.
-_HARDBLOCK_TARGETS = {"tensor_slice", "cmvu", "cmvu_v2", "cmvu_v3", "sop4"}
+_HARDBLOCK_TARGETS = {"tensor_slice", "cmvu", "cmvu_v2", "cmvu_v3"}
 
 
 def _pick_vtr_arch(prj, run_vtr):
@@ -1563,8 +1563,6 @@ def _vtr_inputs(prj):
     if gemm_pkg.is_dir():
         inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_mode1_vtr_blackbox.sv")))
         inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_regbank.sv")))
-        # sop4: the int_sop_accum_4 blackbox stub (the wrapper is in the export).
-        inc_files.extend(sorted(gemm_pkg.glob("**/int_sop_accum_4_vtr_blackbox.sv")))
     return (hits[0] if hits else None), inc_files
 
 

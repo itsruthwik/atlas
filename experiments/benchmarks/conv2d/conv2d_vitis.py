@@ -77,8 +77,8 @@ VITIS_CONFIG = {
     },
 }
 
-# Strategy GEMM routes the conv (via im2col) to the GEMM IP (mvau); im2col RF 1 so its loop unrolls.
-VITIS_MVAU_CONFIG = {
+# Strategy GEMM routes the conv (via im2col) to the GEMM IP (generic target); im2col RF 1 so its loop unrolls.
+VITIS_GEMM_CONFIG = {
     'HLSConfig': {
         'Model': {
             # Keep GEMM IP edges packed: no separate pack/unpack process.
@@ -93,11 +93,7 @@ VITIS_MVAU_CONFIG = {
             'im2col_conv': {'ReuseFactor': 1},
         },
     },
-    'ATLASConfig': {
-        # RF 1: every GEMM fully unrolled (PE = N, SIMD = K).
-        'Model': {'Backend': 'vitis', 'Target': 'mvau', 'FoldAxis': 'k'},
-        'LayerName': {'conv': {'PE': 16, 'SIMD': 72}},
-    },
+    'ATLASConfig': {'Model': {'Backend': 'vitis', 'Target': 'generic'}},
 }
 
 

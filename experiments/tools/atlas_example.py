@@ -1,8 +1,8 @@
 """Generic runner for the HGQ2 example designs under experiments/benchmarks/<model>/; run a design script with --help.
 
 A design module (<model>_vitis.py / <model>_catapult.py) provides NAME, build_model(), make_test_inputs(),
-its backend's configs (VITIS_CONFIG, VITIS_MVAU_CONFIG, CATAPULT_CONFIG, CATAPULT_TS_CONFIG and optional
-CATAPULT_CMVU_*, CATAPULT_SOP4_CONFIG), and optionally PART (Vitis), BIT_EXACT, IO_TYPE, GEMM_IO_TYPE,
+its backend's configs (VITIS_CONFIG, VITIS_GEMM_CONFIG, CATAPULT_CONFIG, CATAPULT_TS_CONFIG and optional
+CATAPULT_CMVU_*), and optionally PART (Vitis), BIT_EXACT, IO_TYPE, GEMM_IO_TYPE,
 CLOCK_NS (number or {flow: ns}) and CATAPULT_DIRECTIVES ({glob under $design: value}, set before every `go architect`).
 
 Csim/cosim outputs are compared exactly against the stored golden (tools/golden.py); this runner never runs Keras.
@@ -37,10 +37,8 @@ FLOWS = {
     # The larger cmvu blocks (8 x 8, 16 x 8), each on its own VTR arch.
     'catapult-cmvu-v2': dict(backend='Catapult', gemm=True, target='cmvu_v2', part=False, impl=False, outdir='prj_catapult_cmvu_v2', config='CATAPULT_CMVU_V2_CONFIG'),
     'catapult-cmvu-v3': dict(backend='Catapult', gemm=True, target='cmvu_v3', part=False, impl=False, outdir='prj_catapult_cmvu_v3', config='CATAPULT_CMVU_V3_CONFIG'),
-    # sop4: int_sop_accum_4 (4-product dot-product) blocks, on its own VTR arch.
-    'catapult-sop4': dict(backend='Catapult', gemm=True, target='sop4', part=False, impl=False, outdir='prj_catapult_sop4', config='CATAPULT_SOP4_CONFIG'),
     'vitis':         dict(backend='Vitis',    gemm=False, target=None,           part=True,  impl=True,  outdir='prj_vitis',         config='VITIS_CONFIG'),
-    'vitis-gemm':    dict(backend='Vitis',    gemm=True,  target='mvau',         part=True,  impl=True,  outdir='prj_vitis_gemm',    config='VITIS_MVAU_CONFIG'),
+    'vitis-gemm':    dict(backend='Vitis',    gemm=True,  target='generic',      part=True,  impl=True,  outdir='prj_vitis_gemm',    config='VITIS_GEMM_CONFIG'),
 }
 
 
@@ -421,7 +419,7 @@ def main(design, argv=None):
                     help='Catapult backend csim only (no synth/cosim) + predict vs the golden')
     ap.add_argument('--vitis', action='store_true', help='baseline Vitis csim + csynth')
     ap.add_argument('--gemm', action='store_true',
-                    help='VITIS_MVAU_CONFIG on Vitis: csim + csynth + cosim')
+                    help='VITIS_GEMM_CONFIG on Vitis: csim + csynth + cosim')
     ap.add_argument('--flow', choices=list(FLOWS), default=None,
                     help='one full flow (Vivado impl for Vitis flows), verified csim == cosim == golden')
     ap.add_argument('--clock', type=float, default=None, metavar='NS',
@@ -502,7 +500,7 @@ def main(design, argv=None):
         return
 
     if args.gemm:
-        require_config(design, 'VITIS_MVAU_CONFIG')
+        require_config(design, 'VITIS_GEMM_CONFIG')
     elif args.vitis:
         require_config(design, 'VITIS_CONFIG')
     elif args.catapult_csim:
@@ -517,9 +515,9 @@ def main(design, argv=None):
         outdir = args.outdir or default_outdir(design, 'prj_gemm')
         xin, yout, _ = write_tb_data(design, model, outdir)
         run_atlas_flow(
-            model, outdir, hls_config=design.VITIS_MVAU_CONFIG['HLSConfig'], io_type=io_type(design, True),
+            model, outdir, hls_config=design.VITIS_GEMM_CONFIG['HLSConfig'], io_type=io_type(design, True),
             backend='Vitis', part=getattr(design, 'PART', None), bit_exact=bit_exact(design),
-            atlas_config=design.VITIS_MVAU_CONFIG['ATLASConfig'],
+            atlas_config=design.VITIS_GEMM_CONFIG['ATLASConfig'],
             input_data_tb=xin, output_data_tb=yout,
             csim=True, synth=True, cosim=True, vtr=False,
             clock_period=design_clock(design, 'vitis-gemm'),

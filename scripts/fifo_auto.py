@@ -39,7 +39,7 @@ DEEP_MAX = 16384      # deepest reference tried (see reference_too_shallow)
 PACE_STREAM = 'fifo_pace_in'   # the pacer's output stream in a paced reference (not a design FIFO)
 PACE_FILE = 'fifo_pace.txt'    # in the reference project: the pace the testbench reads at run time
 # Cycles the pacer adds per frame on top of `pace` (it restarts every frame); the testbench is given
-# interval - this. Measured: Vitis pace 36 -> 39-cycle frames (mha_large mvau F3); Catapult pace 167
+# interval - this. Measured: Vitis pace 36 -> 39-cycle frames (mha_large GEMM F3); Catapult pace 167
 # -> 176 (mha_large baseline RF 12), pace 158 -> 167.
 PACE_OVERHEAD = {'vitis': 3, 'catapult': 9}
 MIN_DEPTH = 2

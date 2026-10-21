@@ -1,7 +1,7 @@
 # Tiny HGQ2 MLP (7x7 MNIST) — Catapult backend, tensor_slice on every GEMM layer.
 # tensor_slice is the only gemm-ip-gen target welded to the Catapult tool, and ATLAS
 # uses one model-level backend/tool for the whole design, so a Catapult run cannot mix
-# tensor_slice with the vitis-only generic/mvau targets. All GEMM dims < 64.
+# tensor_slice with the vitis-only generic target. All GEMM dims < 64.
 # HGQ2 model: precision propagates automatically; do NOT set per-layer precision.
 KerasModel: ../keras/mlp_tiny.keras
 InputData: ../data/mlp_tiny_input.dat
