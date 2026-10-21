@@ -85,44 +85,6 @@ CATAPULT_TS_CONFIG = {
 }
 
 
-CATAPULT_CMVU_CONFIG = {
-    'HLSConfig': {
-        'Model': {
-            'ResetClearsAllRegs': False,
-            'ReuseFactor': 1,
-            'Strategy': 'Resource',
-            'BramFactor': 1000000000,
-        },
-        'LayerName': {
-            # No accum pin: cmvu sums exactly in 32 bits.
-            'fc': {'Strategy': 'GEMM'},
-        },
-    },
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'cmvu'},
-        # RF 1: K and N fully spatial.
-        'LayerName': {
-            'fc': {'KFold': 1, 'NFold': 1},
-        },
-    },
-}
-
-CATAPULT_CMVU_V2_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'cmvu_v2'},
-        'LayerName': {'fc': {'KFold': 1, 'NFold': 1}},
-    },
-}
-
-CATAPULT_CMVU_V3_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'cmvu_v3'},
-        'LayerName': {'fc': {'KFold': 1, 'NFold': 1}},
-    },
-}
-
 if __name__ == "__main__":
     sys.path.insert(0, str(REPO_ROOT))
     from experiments.tools.atlas_example import main

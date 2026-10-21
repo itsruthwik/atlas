@@ -279,43 +279,6 @@ CATAPULT_TS_CONFIG = {
 }
 
 
-# cmvu at RF 1: every GEMM fully spatial (KFold 1, NFold 1).
-CATAPULT_CMVU_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_TS_CONFIG['HLSConfig']),
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'cmvu'},
-        'LayerName': {
-            'mha_query': {'KFold': 1, 'NFold': 1},              # 16x16x16 -> 4 blocks
-            'mha_key': {'KFold': 1, 'NFold': 1},
-            'mha_value': {'KFold': 1, 'NFold': 1},
-            'mha_attention_output': {'KFold': 1, 'NFold': 1},
-            'mha_QK_h0': {'KFold': 1, 'NFold': 1},              # 16x8x16, runtime B -> 2 blocks
-            'mha_QK_h1': {'KFold': 1, 'NFold': 1},
-            'mha_aV_h0': {'KFold': 1, 'NFold': 1},              # 16x16x8, runtime B -> 2 blocks
-            'mha_aV_h1': {'KFold': 1, 'NFold': 1},
-            'ffn1': {'KFold': 1, 'NFold': 1},                   # 16x16x32 (BN fused) -> 8 blocks
-            'ffn2': {'KFold': 1, 'NFold': 1},                   # 16x32x16 -> 8 blocks
-        },
-    },
-}
-CATAPULT_CMVU_CONFIG['HLSConfig']['Model']['ReuseFactor'] = 1
-# cmvu takes a row-major B, so aV reads V directly (tensor_slice needs column-major V^T).
-CATAPULT_CMVU_CONFIG['HLSConfig']['LayerName']['mha_aV']['SecondOperandRowMajor'] = True
-
-# Larger cmvu blocks (cmvu_v2, cmvu_v3) on the cmvu HLS side; every GEMM fully spatial.
-_GEMMS = ('mha_query', 'mha_key', 'mha_value', 'mha_attention_output', 'mha_QK_h0', 'mha_QK_h1',
-          'mha_aV_h0', 'mha_aV_h1', 'ffn1', 'ffn2')
-CATAPULT_CMVU_V2_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {'Model': {'Backend': 'catapult', 'Target': 'cmvu_v2'},
-                    'LayerName': {n: {'KFold': 1, 'NFold': 1} for n in _GEMMS}},
-}
-CATAPULT_CMVU_V3_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {'Model': {'Backend': 'catapult', 'Target': 'cmvu_v3'},
-                    'LayerName': {n: {'KFold': 1, 'NFold': 1} for n in _GEMMS}},
-}
-
 if __name__ == "__main__":
     sys.path.insert(0, str(REPO_ROOT))
     from experiments.tools.atlas_example import main

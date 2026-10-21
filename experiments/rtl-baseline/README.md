@@ -1,7 +1,7 @@
 # rtl-baseline
 
-Hand-written RTL baselines for the RF 1 runs of three models, one design per GEMM target (cmvu,
-tensor_slice). Each uses the GEMM cores that gemm-ip-gen generates for its target and has the same
+Hand-written RTL baselines for the RF 1 runs of three models, one design per GEMM target
+(tensor_slice). Each uses the GEMM cores that gemm-ip-gen generates for its target and has the same
 top-level ports as the HLS design; the dataflow top, stages, buffering, activation, softmax and glue are
 written by hand. Every design is checked bit-exact against the same golden as the HLS flows
 (`experiments/benchmarks/<model>/golden/`).
@@ -10,7 +10,7 @@ written by hand. Every design is checked bit-exact against the same golden as th
 rtl-baseline/
 ├── run_rtl.py      simulate and place-and-route every design
 ├── benchmarks/     <model>/<arch>/: rtl/, tb/ (tb.v, run_sim.py), impl/run_vtr.py, README.md
-├── common/         shared hard-block models: cmvu_* (cmvu), tensor_slice_int8_atlas.v
+├── common/         shared hard-block model tensor_slice_int8_atlas.v
 ├── tools/          tb_data.py (testbench vectors from the golden), metrics.py (latency from the sim VCD)
 └── runs/           outputs (created on first run)
 ```
@@ -19,7 +19,6 @@ rtl-baseline/
 
 | model | arch | HLS flow it is the baseline for |
 |---|---|---|
-| mlp, cnn, transformer | cmvu | `catapult-cmvu` |
 | mlp, cnn, transformer | tensor_slice | `catapult-gemm` |
 
 Models as in `experiments/README.md`. Each design's `README.md` describes its structure.
@@ -37,7 +36,7 @@ Models as in `experiments/README.md`. Each design's `README.md` describes its st
 ## Requirements
 
 - Python env: the repo `.venv`.
-- A Verilog simulator on `PATH`: Vivado `xvlog`/`xelab`/`xsim` (cmvu designs) and Icarus Verilog
+- A Verilog simulator on `PATH`: Icarus Verilog
   `iverilog`/`vvp` (tensor_slice designs).
 - VTR: set `VTR_ROOT` to a VTR checkout (with its `.venv` and `vtr_flow/`), or pass `--no-vtr`.
 
@@ -48,8 +47,8 @@ From the repo root:
 ```bash
 .venv/bin/python experiments/rtl-baseline/run_rtl.py                       # all 9, simulation + VTR
 .venv/bin/python experiments/rtl-baseline/run_rtl.py --no-vtr --jobs 9     # simulation only
-.venv/bin/python experiments/rtl-baseline/run_rtl.py --models mlp --archs cmvu
-.venv/bin/python experiments/rtl-baseline/benchmarks/mlp/cmvu/tb/run_sim.py --mode perf   # one design, one run
+.venv/bin/python experiments/rtl-baseline/run_rtl.py --models mlp --archs tensor_slice
+.venv/bin/python experiments/rtl-baseline/benchmarks/mlp/tensor_slice/tb/run_sim.py --mode perf   # one design, one run
 ```
 
 Outputs: `runs/<model>/<arch>/results.json` (`verification`, `sim`, `vtr`, `vtr_seeds`), the log `run.log`,

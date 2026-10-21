@@ -114,7 +114,7 @@ names which gemm-ip-gen target generates the IP:
 ```yaml
 ATLASConfig:
   Model:
-    Target: tensor_slice        # tensor_slice | generic | cmvu | cmvu_v2 | cmvu_v3 — model-wide default
+    Target: tensor_slice        # tensor_slice | generic — model-wide default
     Backend: catapult         # model-level; the run backend / tool source of truth
   LayerName:
     attn_qk:
@@ -138,15 +138,9 @@ The registered gemm-ip-gen targets (`python -m gemm_ip --list-targets`):
 |---|---|---|---|
 | `generic` | resource-only soft-logic kernel (no hardblock) | Vitis or Catapult | none |
 | `tensor_slice` | INT8 tensor-slice systolic block | Catapult | tensor_slice (default fabric) |
-| `cmvu` | `cmvu_mode1` block, 4 (K) x 8 (N) | Catapult | `cmvu` |
-| `cmvu_v2` | same block, 8 x 8 | Catapult | `cmvu_v2` |
-| `cmvu_v3` | same block, 16 x 8 | Catapult | `cmvu_v3` |
 
-`cmvu*` take required `KFold` / `NFold` per-layer knobs (K / N temporal pass counts;
-`1` = fully spatial) instead of `ReuseFactor` / `FoldAxis`; they are stream-interface only. See
-[`gemm-ip-gen/src/targets/cmvu/README.md`](gemm-ip-gen/src/targets/cmvu/README.md).
-A design may use one hard-block target (plus `generic` layers), except `tensor_slice` + `cmvu`,
-which share a mixed fabric; any other mix of hard-block targets is rejected at the VTR step.
+A design may use one hard-block target plus `generic` layers; a mix of hard-block targets is
+rejected at the VTR step.
 
 ## License
 

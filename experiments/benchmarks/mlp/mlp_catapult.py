@@ -115,56 +115,6 @@ CATAPULT_TS_CONFIG = {
 }
 
 
-CATAPULT_CMVU_CONFIG = {
-    'HLSConfig': {
-        'Model': {
-            'ResetClearsAllRegs': False,  # GEMM flows: no reset on data registers (control registers keep theirs)
-            'ReuseFactor': 4,
-            'Strategy': 'Resource',
-            'BramFactor': 1000000000,
-        },
-        'LayerName': {
-            'mlp1': {'Strategy': 'GEMM'},
-            'mlp2': {'Strategy': 'GEMM'},
-            'mlp3': {'Strategy': 'GEMM'},
-        },
-    },
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'cmvu'},
-        # RF 1: fully spatial.
-        'LayerName': {
-            'mlp1': {'KFold': 1, 'NFold': 1},
-            'mlp2': {'KFold': 1, 'NFold': 1},
-            'mlp3': {'KFold': 1, 'NFold': 1},
-        },
-    },
-}
-
-# Larger cmvu blocks, fully spatial.
-CATAPULT_CMVU_V2_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'cmvu_v2'},
-        'LayerName': {
-            'mlp1': {'KFold': 1, 'NFold': 1},
-            'mlp2': {'KFold': 1, 'NFold': 1},
-            'mlp3': {'KFold': 1, 'NFold': 1},
-        },
-    },
-}
-
-CATAPULT_CMVU_V3_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'cmvu_v3'},
-        'LayerName': {
-            'mlp1': {'KFold': 1, 'NFold': 1},
-            'mlp2': {'KFold': 1, 'NFold': 1},
-            'mlp3': {'KFold': 1, 'NFold': 1},
-        },
-    },
-}
-
 if __name__ == "__main__":
     sys.path.insert(0, str(REPO_ROOT))
     from experiments.tools.atlas_example import main

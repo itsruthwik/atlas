@@ -1,8 +1,7 @@
 """Generic runner for the HGQ2 example designs under experiments/benchmarks/<model>/; run a design script with --help.
 
 A design module (<model>_vitis.py / <model>_catapult.py) provides NAME, build_model(), make_test_inputs(),
-its backend's configs (VITIS_CONFIG, VITIS_GEMM_CONFIG, CATAPULT_CONFIG, CATAPULT_TS_CONFIG and optional
-CATAPULT_CMVU_*), and optionally PART (Vitis), BIT_EXACT, IO_TYPE, GEMM_IO_TYPE,
+its backend's configs (VITIS_CONFIG, VITIS_GEMM_CONFIG, CATAPULT_CONFIG, CATAPULT_TS_CONFIG), and optionally PART (Vitis), BIT_EXACT, IO_TYPE, GEMM_IO_TYPE,
 CLOCK_NS (number or {flow: ns}) and CATAPULT_DIRECTIVES ({glob under $design: value}, set before every `go architect`).
 
 Csim/cosim outputs are compared exactly against the stored golden (tools/golden.py); this runner never runs Keras.
@@ -32,11 +31,6 @@ FLOWS = {
     # Catapult flows end after cosim here; experiments/run_rf1.py then runs VTR.
     'catapult':      dict(backend='Catapult', gemm=False, target=None,           part=False, impl=False, outdir='prj_catapult',      config='CATAPULT_CONFIG'),
     'catapult-gemm': dict(backend='Catapult', gemm=True,  target='tensor_slice', part=False, impl=False, outdir='prj_catapult_gemm', config='CATAPULT_TS_CONFIG'),
-    # cmvu places and routes on its own VTR arch (vtr/run_vtr.py ARCH_BY_TARGET).
-    'catapult-cmvu': dict(backend='Catapult', gemm=True,  target='cmvu',         part=False, impl=False, outdir='prj_catapult_cmvu', config='CATAPULT_CMVU_CONFIG'),
-    # The larger cmvu blocks (8 x 8, 16 x 8), each on its own VTR arch.
-    'catapult-cmvu-v2': dict(backend='Catapult', gemm=True, target='cmvu_v2', part=False, impl=False, outdir='prj_catapult_cmvu_v2', config='CATAPULT_CMVU_V2_CONFIG'),
-    'catapult-cmvu-v3': dict(backend='Catapult', gemm=True, target='cmvu_v3', part=False, impl=False, outdir='prj_catapult_cmvu_v3', config='CATAPULT_CMVU_V3_CONFIG'),
     'vitis':         dict(backend='Vitis',    gemm=False, target=None,           part=True,  impl=True,  outdir='prj_vitis',         config='VITIS_CONFIG'),
     'vitis-gemm':    dict(backend='Vitis',    gemm=True,  target='generic',      part=True,  impl=True,  outdir='prj_vitis_gemm',    config='VITIS_GEMM_CONFIG'),
 }

@@ -1,5 +1,5 @@
 """VTR for one Catapult project: one full flow on its fabric, then VPR only on the same netlist for
-each extra placement seed. Shared by run_rf1.py and run_sweeps.py; needs VTR_ROOT."""
+each extra placement seed. Used by run_rf1.py; needs VTR_ROOT."""
 import json
 import os
 import shutil

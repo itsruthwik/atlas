@@ -100,42 +100,6 @@ CATAPULT_TS_CONFIG = {
 }
 
 
-CATAPULT_CMVU_CONFIG = {
-    'HLSConfig': {
-        'Model': {
-            'ReuseFactor': 1,
-            'Strategy': 'Resource',
-            'BramFactor': 1000000000,
-            'ResetClearsAllRegs': False,
-        },
-        'LayerName': {
-            # No accum pin: cmvu sums exactly in 32 bits.
-            'conv': {'Strategy': 'GEMM'},
-            'im2col_conv': {'ReuseFactor': 1},
-        },
-    },
-    'ATLASConfig': {
-        'Model': {'Backend': 'catapult', 'Target': 'cmvu'},
-        'LayerName': {
-            'conv': {'KFold': 1, 'NFold': 1},
-        },
-    },
-}
-
-# cmvu v2/v3: the cmvu config with the target switched.
-CATAPULT_CMVU_V2_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {**__import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['ATLASConfig']),
-                    'Model': {'Backend': 'catapult', 'Target': 'cmvu_v2'}},
-}
-
-CATAPULT_CMVU_V3_CONFIG = {
-    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
-    'ATLASConfig': {**__import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['ATLASConfig']),
-                    'Model': {'Backend': 'catapult', 'Target': 'cmvu_v3'}},
-}
-
-
 if __name__ == "__main__":
     sys.path.insert(0, str(REPO_ROOT))
     from experiments.tools.atlas_example import main

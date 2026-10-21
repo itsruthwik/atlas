@@ -1509,14 +1509,13 @@ def _design_gemm_targets(prj):
 # Hard-block gemm-ip-gen targets that each need their own VTR arch (as
 # opposed to "generic", which is soft logic and needs none). A design mixing
 # two of these can't pick a single arch.
-# The cmvu variants (4 x 8, 8 x 8, 16 x 8 blocks) are separate fabrics.
-_HARDBLOCK_TARGETS = {"tensor_slice", "cmvu", "cmvu_v2", "cmvu_v3"}
+_HARDBLOCK_TARGETS = {"tensor_slice"}
 
 
 def _pick_vtr_arch(prj, run_vtr):
     """Resolve the VTR arch XML for this design from its GEMM target(s).
 
-    Multiple hard-block targets (e.g. cmvu + tensor_slice) in one design is a
+    Multiple hard-block targets in one design is a
     hard error -- there's no single arch that has both hard blocks. A
     hard-block target mixed with "generic" (soft logic) is fine and uses the
     hard-block's arch; no recognized hard-block target falls back to
@@ -1524,10 +1523,6 @@ def _pick_vtr_arch(prj, run_vtr):
     """
     targets = _design_gemm_targets(prj)
     hard = sorted(targets & _HARDBLOCK_TARGETS)
-    # Fabrics with more than one hard block, keyed by the set of targets they host.
-    mixed = {frozenset({"tensor_slice", "cmvu"}): "ts_cmvu"}
-    if len(hard) > 1 and frozenset(hard) in mixed:
-        return run_vtr.ARCH_BY_TARGET[mixed[frozenset(hard)]]
     if len(hard) > 1:
         raise SystemExit(
             f"VTR: design '{prj.name}' mixes hard-block GEMM targets {hard}; "
@@ -1547,12 +1542,9 @@ def _pick_vtr_arch(prj, run_vtr):
 def _vtr_inputs(prj):
     """(Catapult RTL export, extra -include sources) for VTR, or (None, []) without RTL.
 
-    The export is concat_rtl.v, or concat_rtl.sv for cmvu (its wrapper is SystemVerilog). cmvu's
-    blackbox binding target is the generated wrapper (*_core.sv), whose module body Catapult's
-    export already embeds (passing the *_core.sv files again duplicate-defines them and yosys
-    rejects it). The export does not embed cmvu_mode1 (only instantiated) or cmvu_regbank (plain
-    soft logic the wrapper instantiates; omitting it is an "undefined module" error), so those two
-    travel in as -include sources: cmvu_mode1 as its blackbox stub, cmvu_regbank as its real body."""
+    The export is concat_rtl.v (or concat_rtl.sv for a SystemVerilog wrapper). A target whose
+    hard block is only instantiated by the export, never embedded, ships its blackbox stub in the
+    gemm_pkg; those stubs travel in as -include sources."""
     prj = Path(prj)
     hits = (sorted(prj.glob("**/myproject.v1/concat_rtl.v")) or
             sorted(prj.glob("**/myproject.v1/concat_rtl.sv")) or
@@ -1561,8 +1553,7 @@ def _vtr_inputs(prj):
     inc_files = []
     gemm_pkg = prj / "gemm_pkg"
     if gemm_pkg.is_dir():
-        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_mode1_vtr_blackbox.sv")))
-        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_regbank.sv")))
+        inc_files.extend(sorted(gemm_pkg.glob("**/*_vtr_blackbox.sv")))
     return (hits[0] if hits else None), inc_files
 
 

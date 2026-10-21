@@ -33,39 +33,14 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.tensor_slice.20pct.xml"
 CLOCK_SDC = SCRIPT_DIR / "clock.sdc"
 
-# Per-target arch XML. Each hard-block target has its own fabric: the cmvu arch
-# carries a `cmvu` tile column whose `cmvu_mode1` pb_type matches the blackbox
-# stub gemm-ip-gen ships in the design's gemm_pkg.
-CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu.xml"
-# The 8 x 8 (cmvu_v2) and 16 x 8 (cmvu_v3) blocks: taller cmvu tiles in fewer columns, sized so
-# the fabric's total cmvu area matches the 4 x 8 arch. Same tile name and model name, so the
-# blackbox stub, resource token and cascade direct work unchanged.
-CMVU_V2_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v2.xml"
-CMVU_V3_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v3.xml"
+# Per-target arch XML. Each hard-block target has its own fabric, whose tile pb_type
+# matches the blackbox stub gemm-ip-gen ships in the design's gemm_pkg.
 # The base complex-DSP fabric, with no GEMM hard block: where the soft-logic baselines go.
 BASE_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.xml"
-TS_CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.ts_cmvu.xml"
 ARCH_BY_TARGET = {
     "tensor_slice": DEFAULT_ARCH,
-    "cmvu": CMVU_ARCH,
-    "cmvu_v2": CMVU_V2_ARCH,
-    "cmvu_v3": CMVU_V3_ARCH,
     "base": BASE_ARCH,
-    # Mixed fabric for designs with tensor_slice and cmvu layers (210 TS + 840 CMVU 4x8).
-    "ts_cmvu": TS_CMVU_ARCH,
 }
-
-# cmvu vendored sources that must never reach VTR as plain -include Verilog:
-# cmvu_mode1 is the actual hard block (VTR/parmys must only ever see its
-# blackbox stub, geometry.CMVU_MODE1_VTR_MODEL, never this real behavioral
-# body) and cmvu_w_mem lives only inside cmvu_mode1 (never referenced once
-# cmvu_mode1 is blackboxed, so it would just be dead -include Verilog).
-# cmvu_regbank is NOT excluded: it's plain soft logic (a register/mux, no
-# arch mapping needed) instantiated directly by the wrapper, so parmys needs
-# its real definition, confirmed empirically -- excluding it produced
-# "Module `cmvu_regbank' ... is not part of the design", not the intended
-# "no cmvu_mode1 hard block" failure.
-CMVU_VENDORED_EXCLUDE = ("cmvu_mode1.sv", "cmvu_w_mem.sv")
 
 # VPR --write_block_usage files. VPR runs in run_dir/temp, so the relative names land
 # there, and -delete_intermediate_files leaves .json alone.
@@ -78,10 +53,9 @@ RES_TOKENS = {
     "clb": "CLB",
     "tensor_slice_top": "TS",
     "memory": "MEM",
-    "cmvu": "CMVU",  # the cmvu arch's tile name (its pb_type root)
     "dsp_top": "DSP",
 }
-RES_COLS = ["IO", "CLB", "TS", "MEM", "CMVU", "DSP"]
+RES_COLS = ["IO", "CLB", "TS", "MEM", "DSP"]
 
 
 def preprocess(concat_rtl, out_v):
@@ -99,23 +73,12 @@ def preprocess(concat_rtl, out_v):
 
 # Hard blocks VTR maps to an arch pb_type. An arch model has no parameters, so
 # parmys rejects an instantiation that overrides one ("does not have a
-# parameter named ..."). The cmvu wrapper sets CASCADE_EN=0 on the cascade
-# head only to ignore its dangling cascade_in, which changes nothing VTR cares
-# about (the arch block is identical either way), so the override is commented
-# out before the netlist reaches VTR.
-HARD_BLOCK_MODULES = ("cmvu_mode1", "tensor_slice_int8_atlas")
+# parameter named ..."). A wrapper that overrides a parameter only to tidy a
+# dangling port changes nothing VTR cares about (the arch block is identical
+# either way), so the override is commented out before the netlist reaches VTR.
+HARD_BLOCK_MODULES = ("tensor_slice_int8_atlas",)
 
 
-# The cmvu wrapper feeds its hard blocks a gated clock (an integrated clock gate:
-# `en` sampled on the falling edge, then `clk & en`) because cmvu_mode1 has no
-# clock-enable pin. VPR supports neither a falling-edge register nor a clock that
-# leaves a LUT, and for place-and-route the gate changes nothing about the hard
-# block's area or timing paths, so the netlist handed to VTR drives the blocks
-# from the plain clock and the enable register becomes dead logic.
-# TODO(Ruthwik): give cmvu_mode1 a clock-enable (en) pin and have the wrapper use
-# it instead of gating the clock; then this rewrite (and the ICG) can go away.
-_CMVU_ICG_GATE = re.compile(r"^(\s*)wire\s+gclk\s*=\s*clk\s*&\s*\(\s*en_n\s*\|\s*rst\s*\)\s*;", re.M)
-_CMVU_ICG_SAMPLE = re.compile(r"always\s*@\s*\(\s*negedge\s+clk\s*\)(\s*begin\s*\n\s*if\s*\(\s*rst\s*\)\s*en_n\s*<=)")
 
 
 def _strip_hard_block_params(design_v):
@@ -125,11 +88,7 @@ def _strip_hard_block_params(design_v):
     text, n = pat.subn(lambda m: f"{m.group(1)} /* {m.group(2)} */", text)
     if n:
         print(f"    [vtr] commented out {n} hard-block parameter override(s) for VTR")
-    text, g = _CMVU_ICG_GATE.subn(r"\1wire gclk = clk;  // VTR: clock gate removed (no clock-enable pin on the hard block)", text)
-    text, e = _CMVU_ICG_SAMPLE.subn(r"always @(posedge clk)\1", text)
-    if g or e:
-        print(f"    [vtr] removed the cmvu clock gate for VTR ({g} gate, {e} falling-edge sample)")
-    if n or g or e:
+    if n:
         path.write_text(text)
 
 
@@ -147,17 +106,12 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
             arch=None, extra_args=()):
     """Run the VTR flow on design_v, mirroring the old run_vtr.sh.
 
-    Includes every other .v/.sv in design_v's directory (except <top>.v,
-    tensor_slice_int8_atlas.v, and the cmvu vendored block bodies in
-    ``CMVU_VENDORED_EXCLUDE`` -- those are real behavioral RTL, never
-    blackboxed, and must not reach VTR/parmys as plain Verilog) plus any
-    explicit inc_files. For cmvu, the generated wrapper `*_core.sv` files
-    are NOT meant to be passed here: Catapult's RTL export already embeds
-    their module bodies inline in design_v (confirmed empirically --
-    including them again is a duplicate-module-definition error), so only
-    the cmvu_mode1 blackbox model (``geometry.CMVU_MODE1_VTR_MODEL``) and
-    the real ``cmvu_regbank.sv`` (plain soft logic, not a hard block) need
-    to travel in via inc_files.
+    Includes every other .v/.sv in design_v's directory (except <top>.v and
+    tensor_slice_int8_atlas.v -- the hard block's real behavioral RTL, never
+    blackboxed, must not reach VTR/parmys as plain Verilog) plus any explicit
+    inc_files. Generated wrapper `*_core.sv` files are NOT meant to be passed
+    here: Catapult's RTL export already embeds their module bodies inline in
+    design_v, and including them again is a duplicate-module-definition error.
     """
     design_v = Path(design_v)
     run_dir = Path(run_dir)
@@ -168,7 +122,7 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
     vtr_flow = os.environ.get("VTR_FLOW_OVERRIDE") or str(
         vtr_root / "vtr_flow" / "scripts" / "run_vtr_flow.py")
 
-    exclude_names = {f"{top}.v", "tensor_slice_int8_atlas.v", *CMVU_VENDORED_EXCLUDE}
+    exclude_names = {f"{top}.v", "tensor_slice_int8_atlas.v"}
     includes = []
     for pattern in ("*.v", "*.sv"):
         for v in sorted(design_v.parent.glob(pattern)):
@@ -219,7 +173,7 @@ def _read_json(path):
 
 
 def extract_results(run_dir):
-    """Read VPR's JSON reports -> {'IO','CLB','TS','MEM','CMVU','DSP','Fmax'} (Fmax in MHz).
+    """Read VPR's JSON reports -> {'IO','CLB','TS','MEM','DSP','Fmax'} (Fmax in MHz).
 
     Block counts come from --write_block_usage (post-pack clustered netlist), Fmax from
     --write_timing_summary (final post-route analysis). Returns None if VPR never got
@@ -245,9 +199,9 @@ def run_flow(rtl, run_dir, vtr_root, top="myproject", arch=None, extra_args=(),
     """preprocess -> run_vtr -> extract. Returns the results dict.
 
     ``inc_files`` are extra -include sources beyond whatever else already
-    sits in ``run_dir`` (for cmvu: the ``cmvu_mode1`` blackbox model and the
-    real ``cmvu_regbank.sv``, gathered by the caller from the design's
-    ``gemm_pkg`` before this runs -- see run_atlas_flow.py's ``_run_vtr``).
+    sits in ``run_dir`` (a hard block's blackbox stub, gathered by the caller
+    from the design's ``gemm_pkg`` before this runs -- see run_atlas_flow.py's
+    ``_run_vtr``).
     """
     run_dir = Path(run_dir)
     design_v = preprocess(rtl, run_dir / f"{top}.v")
@@ -280,13 +234,13 @@ def device_too_small(run_dir):
 
 def format_results(name, res):
     header = (f"{'design':28s} {'IO':>5s} {'CLB':>5s} {'TS':>4s} {'MEM':>4s} "
-              f"{'CMVU':>5s} {'Fmax(MHz)':>10s}")
+              f"{'DSP':>5s} {'Fmax(MHz)':>10s}")
     if res is None:
         return f"{header}\n{name:28s} {'-- no block_usage.json --'}"
     fm = f"{res['Fmax']:.1f}" if res.get("Fmax") is not None else "?"
     return (f"{header}\n"
             f"{name:28s} {res['IO']:5d} {res['CLB']:5d} {res['TS']:4d} "
-            f"{res['MEM']:4d} {res.get('CMVU', 0):5d} {fm:>10s}")
+            f"{res['MEM']:4d} {res.get('DSP', 0):5d} {fm:>10s}")
 
 
 def main():

@@ -1,7 +1,7 @@
 """Run every RF 1 experiment: each benchmark through each flow, outputs in experiments/runs/<design>/.
 
-    python experiments/run_rf1.py                       # all 7 designs x 7 flows
-    python experiments/run_rf1.py --designs fc,mlp --flows catapult-cmvu,vitis-gemm
+    python experiments/run_rf1.py                       # all 7 designs x 4 flows
+    python experiments/run_rf1.py --designs fc,mlp --flows catapult-gemm,vitis-gemm
     python experiments/run_rf1.py --jobs 4 -- --no-cosim  # args after -- go to every HLS run
     python experiments/run_rf1.py --dry-run
 
@@ -29,9 +29,6 @@ DESIGNS = ['fc', 'conv1d', 'conv2d', 'mlp', 'cnn', 'attention', 'transformer']
 FLOWS = {
     'catapult':         ('catapult', 'prj_catapult',         'base'),
     'catapult-gemm':    ('catapult', 'prj_catapult_gemm',    'tensor_slice'),
-    'catapult-cmvu':    ('catapult', 'prj_catapult_cmvu',    'cmvu'),
-    'catapult-cmvu-v2': ('catapult', 'prj_catapult_cmvu_v2', 'cmvu_v2'),
-    'catapult-cmvu-v3': ('catapult', 'prj_catapult_cmvu_v3', 'cmvu_v3'),
     'vitis':            ('vitis',    'prj_vitis',            None),
     'vitis-gemm':       ('vitis',    'prj_vitis_gemm',       None),
 }

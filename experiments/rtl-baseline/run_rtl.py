@@ -1,7 +1,7 @@
 """Run the hand-written RTL baselines: simulation, then VTR, outputs in experiments/rtl-baseline/runs/<model>/<arch>/.
 
     python experiments/rtl-baseline/run_rtl.py                        # all 3 models x 3 archs
-    python experiments/rtl-baseline/run_rtl.py --models mlp --archs cmvu
+    python experiments/rtl-baseline/run_rtl.py --models mlp --archs tensor_slice
     python experiments/rtl-baseline/run_rtl.py --no-vtr --jobs 9      # simulation only
     python experiments/rtl-baseline/run_rtl.py --dry-run
 
@@ -29,7 +29,7 @@ RUNS = HERE / 'runs'
 sys.path.insert(0, str(REPO_ROOT / 'vtr'))
 
 MODELS = ['mlp', 'cnn', 'transformer']
-ARCHS = ['cmvu', 'tensor_slice']     # each also names its VTR fabric
+ARCHS = ['tensor_slice']     # each also names its VTR fabric
 SEEDS = (2, 3, 4)
 
 
