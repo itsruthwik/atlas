@@ -105,7 +105,9 @@ def load_golden(design, model, x):
     from experiments.tools.golden import golden_dir, golden_state
     state = golden_state(design, model, x)
     if state != 'current':
-        raise SystemExit(f"[golden] {design.NAME}: stored golden is {state}; run "
+        shape = (f" {design.golden_subdir()} (it must be in the design's GOLDEN_SHAPES)"
+                 if hasattr(design, 'golden_subdir') else '')
+        raise SystemExit(f"[golden] {design.NAME}{shape}: stored golden is {state}; run "
                          f".venv/bin/python experiments/tools/golden.py --designs {design.NAME}")
     return np.load(golden_dir(design) / 'outputs.npy')
 

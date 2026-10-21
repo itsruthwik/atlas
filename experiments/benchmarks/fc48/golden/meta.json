@@ -1,0 +1,14 @@
+{
+ "design": "fc48",
+ "fingerprint": "355cd7d18ba7b04d2ec41cfe07f071f800ff93b01490ebac3d5667c134081763",
+ "method": "eager model(x, training=False)",
+ "frac_bits": 11,
+ "inputs_shape": [
+  64,
+  48
+ ],
+ "outputs_shape": [
+  64,
+  16
+ ]
+}

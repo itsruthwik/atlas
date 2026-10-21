@@ -1,0 +1,16 @@
+{
+ "design": "gemm",
+ "fingerprint": "6b20ff6c867aa0a52962e7d3cc653306cb1bc59d9e0465632e50633798e91912",
+ "method": "eager model(x, training=False)",
+ "frac_bits": 14,
+ "inputs_shape": [
+  64,
+  16,
+  128
+ ],
+ "outputs_shape": [
+  64,
+  16,
+  4
+ ]
+}

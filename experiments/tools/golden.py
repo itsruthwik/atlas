@@ -4,7 +4,7 @@
 Each design's golden output is its HGQ2 model's eager output on make_test_inputs(),
 model(x, training=False), which is what HGQ2's own bit-exactness reference
 (hgq.utils.trace_minmax(..., return_results=True)) computes. It is stored in
-experiments/benchmarks/<design>/golden/: inputs.npy, outputs.npy, outputs_code.npy (the outputs as integer
+experiments/benchmarks/<design>/golden/ (golden/<M>x<K>x<N>/ per shape for the gemm design): inputs.npy, outputs.npy, outputs_code.npy (the outputs as integer
 codes value * 2^frac_bits, the form the testbenches' tb_data/*.raw files are compared in) and
 meta.json (frac_bits and a fingerprint of the model and inputs). The flow runner (atlas_example.py) only
 loads it; when the model or inputs change the golden goes stale and the runner asks for this script.
@@ -52,7 +52,10 @@ def model_fingerprint(model, x):
 
 
 def golden_dir(design):
-    return Path(design.__file__).resolve().parent / 'golden'
+    """benchmarks/<design>/golden/, or golden/<subdir>/ for a design with several shapes
+    (golden_subdir() names the current one)."""
+    d = Path(design.__file__).resolve().parent / 'golden'
+    return d / design.golden_subdir() if hasattr(design, 'golden_subdir') else d
 
 
 def golden_state(design, model, x):
@@ -85,7 +88,7 @@ def to_codes(y, max_frac=32):
 
 def write_golden(design, model, x):
     gdir = golden_dir(design)
-    gdir.mkdir(exist_ok=True)
+    gdir.mkdir(parents=True, exist_ok=True)
     y = keras_reference(model, x)
     codes, frac = to_codes(y)
     if isinstance(x, (list, tuple)):
@@ -118,21 +121,28 @@ def main():
     a = ap.parse_args()
     sys.path.insert(0, str(ROOT.parent))
     only = set(a.designs.split(',')) if a.designs else None
-    for p in sorted(ROOT.glob('benchmarks/*/*_vitis.py')):
-        if only and p.parent.name not in only:
+    for bdir in sorted(p for p in ROOT.glob('benchmarks/*') if p.is_dir()):
+        if only and bdir.name not in only:
             continue
-        m = load_design(p)
-        model, x = m.build_model(), m.make_test_inputs()
-        state = golden_state(m, model, x)
-        if a.check:
-            print(f'{m.NAME:15s} {state}')
+        # one script per design is enough: the Vitis and Catapult scripts share the model
+        scripts = sorted(bdir.glob('*_vitis.py')) or sorted(bdir.glob('*_catapult.py'))
+        if not scripts:
             continue
-        if state != 'current' or a.refresh:
-            y = write_golden(m, model, x)
-            print(f'{m.NAME:15s} {state} -> written, outputs {y.shape}')
-        else:
-            print(f'{m.NAME:15s} current')
-
+        m = load_design(scripts[0])
+        for shape in getattr(m, 'GOLDEN_SHAPES', [None]):
+            if shape is not None:
+                m.M, m.K, m.N = shape
+            label = m.NAME + (f' {m.golden_subdir()}' if shape is not None else '')
+            model, x = m.build_model(), m.make_test_inputs()
+            state = golden_state(m, model, x)
+            if a.check:
+                print(f'{label:20s} {state}')
+                continue
+            if state != 'current' or a.refresh:
+                y = write_golden(m, model, x)
+                print(f'{label:20s} {state} -> written, outputs {y.shape}')
+            else:
+                print(f'{label:20s} current')
 
 if __name__ == '__main__':
     main()

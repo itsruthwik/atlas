@@ -11,9 +11,7 @@ flow (vtr_<fabric>/), then VPR only on its netlist for each placement seed (vtr_
 recorded in the project's results.json. VTR needs VTR_ROOT (a VTR checkout); --no-vtr skips it.
 """
 import argparse
-import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -24,6 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNS = Path(__file__).resolve().parent / 'runs'
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(REPO_ROOT / 'vtr'))
+from experiments.tools.vtr_seeds import SEEDS, vtr  # noqa: E402
 
 DESIGNS = ['fc', 'conv1d', 'conv2d', 'mlp', 'cnn', 'attention', 'transformer']
 # flow -> (backend script, project dir, VTR fabric); the baseline is placed on the sop4 (base) fabric
@@ -37,44 +36,7 @@ FLOWS = {
     'vitis':            ('vitis',    'prj_vitis',            None),
     'vitis-gemm':       ('vitis',    'prj_vitis_gemm',       None),
 }
-SEEDS = (2, 3, 4)
 NO_RTL_ARGS = ('--csim-only', '--codegen-only', '--graph-only')
-
-
-def vtr(prj, fabric, seeds, log):
-    """Full VTR flow on prj's RTL, then VPR only on its pre-VPR netlist per seed; results.json gets
-    vtr_by_arch[fabric] and vtr_by_arch_seeds[fabric][seed]."""
-    import run_vtr
-    from run_atlas_flow import _vtr_inputs
-    vtr_root, arch = os.environ['VTR_ROOT'], run_vtr.ARCH_BY_TARGET[fabric]
-    res_f = prj / 'results.json'
-    r = json.loads(res_f.read_text())
-
-    rtl, inc = _vtr_inputs(prj)
-    if rtl is None:
-        raise RuntimeError(f'no Catapult RTL under {prj}')
-    print(f'    vtr {fabric}', file=log, flush=True)
-    r.setdefault('vtr_by_arch', {})[fabric] = run_vtr.run_flow(rtl, prj / f'vtr_{fabric}', vtr_root,
-                                                               arch=arch, inc_files=inc)
-    blif = prj / f'vtr_{fabric}' / 'temp' / 'myproject.pre-vpr.blif'
-    for s in seeds:
-        if not blif.exists():  # the design does not fit the device: no netlist to re-place
-            break
-        d = prj / f'vtr_{fabric}_seed{s}'
-        shutil.rmtree(d, ignore_errors=True)
-        (d / 'in').mkdir(parents=True)
-        shutil.copy(blif, d / 'in' / blif.name)
-        print(f'    vtr {fabric} seed {s}', file=log, flush=True)
-        try:
-            run_vtr.run_vtr(d / 'in' / blif.name, d, vtr_root, arch=arch,
-                            extra_args=['-starting_stage', 'vpr', '--seed', str(s)])
-            res = {**run_vtr.extract_results(d), 'fits': True}
-        except RuntimeError:
-            res = run_vtr.device_too_small(d)
-            if res is None:
-                raise
-        r.setdefault('vtr_by_arch_seeds', {}).setdefault(fabric, {})[str(s)] = res
-    res_f.write_text(json.dumps(r, indent=1) + '\n')
 
 
 def run(design, flow, extra, a):

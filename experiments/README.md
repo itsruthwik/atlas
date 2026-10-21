@@ -1,13 +1,16 @@
 # experiments
 
 RF 1 benchmarks for ATLAS: seven HGQ2 designs, each run through the hls4ml baseline and every GEMM IP
-target, on Catapult and Vitis. Every run is checked bit-exact: csim == cosim == stored golden.
+target, on Catapult and Vitis, plus three case-study sweeps. Every run is checked bit-exact:
+csim == cosim == stored golden.
 
 ```
 experiments/
 ├── run_rf1.py      run all RF 1 experiments
+├── run_sweeps.py   run the case-study sweeps (see Sweeps)
 ├── benchmarks/     one dir per design: <d>_catapult.py, <d>_vitis.py, golden/
-├── tools/          atlas_example.py (shared runner), golden.py (golden writer)
+├── rtl-baseline/   hand-written RTL designs for the full models
+├── tools/          atlas_example.py (shared runner), golden.py (golden writer), vtr_seeds.py (VTR + seeds)
 └── runs/           run outputs (created on first run)
 ```
 
@@ -63,8 +66,33 @@ From the repo root:
 Outputs: `runs/<design>/prj_<flow>/` (VTR in `vtr_<fabric>/`, `vtr_<fabric>_seed<N>/`), logs
 `runs/<design>/<flow>.log`. A direct `python -m` run stops after cosim; VTR runs only from `run_rf1.py`.
 
+## Sweeps
+
+`run_sweeps.py <sweep>` runs one benchmark design over a set of points, with the same verification as the
+RF 1 runs and, on the MVE fabrics, the same VTR flow and seeds.
+
+| sweep | design | points | targets |
+|---|---|---|---|
+| mve_shape | `gemm`, M 16, K x N = 512: K 4, 8, 16, 32, 64, 128 | 6 per target | cmvu, cmvu_v2, cmvu_v3 (MVE-4, -8, -16) |
+| mve_fold | `gemm`, 16 x 128 x 64, ReuseFactor 1, 2, 4, 8, every KFold x NFold split | 10 per target | cmvu, cmvu_v2, cmvu_v3 |
+| dsp58_rf | `fc48`, Dense 48 -> 16, ReuseFactor 1, 2, 3, 4, 6 | 5 per target | hls4ml (Latency at RF 1, Resource above), mvau (PE 16, SIMD 48 / RF) |
+
+`gemm` (Catapult) takes its shape from `--set M=.. --set K=.. --set N=..` and has one golden per shape;
+its weights, bias and test inputs are seeded random 8-bit values. `fc48` (Vitis) reports, besides
+resources and Fmax, how many DSP58s run in the dot-product mode (`dsp58_dot`, from the routed design).
+
+```bash
+.venv/bin/python experiments/run_sweeps.py mve_shape --jobs 6
+.venv/bin/python experiments/run_sweeps.py mve_fold --targets cmvu --points rf4-k2n2
+.venv/bin/python experiments/run_sweeps.py dsp58_rf --jobs 5
+.venv/bin/python experiments/run_sweeps.py mve_fold --collect     # CSV only, from finished points
+```
+
+Outputs: `runs/sweeps/<sweep>/<target>/<point>/`, logs `<point>.log` next to it, and one
+`runs/sweeps/<sweep>.csv` (latency, interval, Fmax, area or Vivado resources, throughput, efficiency).
+
 ## Goldens
 
-`benchmarks/<d>/golden/` holds the expected outputs, written from the HGQ2 model by `tools/golden.py`
+`benchmarks/<d>/golden/` (`golden/<M>x<K>x<N>/` for `gemm`) holds the expected outputs, written from the HGQ2 model by `tools/golden.py`
 (the only place Keras runs). A run stops if its golden is stale; refresh with
 `.venv/bin/python experiments/tools/golden.py` (`--check` to report only).
