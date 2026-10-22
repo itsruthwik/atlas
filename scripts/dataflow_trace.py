@@ -91,8 +91,14 @@ def trace(prj, out):
     shutil.copytree(src, dst, symlinks=True, ignore=shutil.ignore_patterns('*.wdb', '*.vcd'))
     vdir = dst / 'verilog'
     (vdir / 'trace.tcl').write_text(TRACE_TCL)
+    # Pass the testbench's own plusargs (Vitis 2025.x's UVM testbench needs UVM_TESTNAME, else it stops at time 0).
+    plus = []
+    run_xsim = vdir / 'run_xsim.sh'
+    if run_xsim.exists():
+        for arg in re.findall(r'-testplusarg\s+"([^"]+)"', run_xsim.read_text()):
+            plus += ['-testplusarg', arg]
     with open(vdir / 'trace_xsim.log', 'w') as log:
-        rc = subprocess.run([XSIM, '--noieeewarnings', 'myproject', '-tclbatch', 'trace.tcl'],
+        rc = subprocess.run([XSIM, *plus, '--noieeewarnings', 'myproject', '-tclbatch', 'trace.tcl'],
                             cwd=vdir, stdout=log, stderr=subprocess.STDOUT).returncode
     print(f'xsim rc={rc}; trace {vdir / "trace.vcd"}')
     return rc
