@@ -1,0 +1,17 @@
+# 8-bit, bias-free HGQ2 MLP (96 -> 160 -> 48 -> 10) on NL-DPE crossbars -- Catapult backend, target nldpe.
+# The crossbar size is the target's knobs Rows and Cols: one size for the whole model. The NL-DPE graph passes run
+# inside convert: each GEMM gets its tiles (ceil(K / Rows) x ceil(N / Cols) crossbars), and a ReLU fuses into the
+# GEMM before it when K <= Rows. At 128 x 64: fc1 1 x 3 with relu1 fused, fc2 2 x 1 with relu2 in soft logic, fc3 1 x 1.
+# The model has no bias, and its values are 8-bit codes; it comes from: example/nldpe/mlp.py --save <file.keras>
+KerasModel: ../keras/mlp_nldpe.keras
+Backend: Catapult
+IOType: io_stream
+OutputDir: mlp_nldpe_catapult
+HLSConfig:
+  Model:
+    Strategy: GEMM
+ATLASConfig:
+  Model:
+    Target: nldpe
+    Rows: 128
+    Cols: 64

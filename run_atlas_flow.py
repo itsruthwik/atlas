@@ -606,7 +606,7 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
                    keras_json=None, keras_h5=None, part=None, atlas_config=None,
                    stop_after_convert=False, stop_after_write=False, dump_graph=False,
                    bit_exact=None, clock_period=None, frontend="keras",
-                   pre_build=None, between_synth_cosim=None):
+                   pre_build=None, between_synth_cosim=None, stop_after_package=False):
     """Run one design through hls4ml + gemm-ip-gen + the backend build.
 
     ``frontend="keras"`` preserves the original API: provide either a live model or
@@ -661,6 +661,12 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
               "(a GEMM layer resolves to Target generic under tool vitis, whose "
               "resource-only kernel needs the top-level DATAFLOW pragma to avoid "
               "being flattened by a function-level PIPELINE pragma)")
+
+    # Target nldpe: its graph passes (the tiling over K and N, the ReLU fusion) run inside convert, on
+    # the crossbar size of the target's knobs Rows and Cols. No other target needs a graph pass.
+    if _resolve_gemm_target(atlas_config) == "nldpe":
+        from nldpe.passes import configure as _configure_nldpe
+        hls_config = _configure_nldpe(hls_config, atlas_config)
 
     print(f"=== [1/3] hls4ml convert + write ({backend}, {io_type}) -> {prj} ===")
     # firmware doesn't depend on the GEMM IP; package pulled in at build time via
@@ -732,6 +738,11 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
             _deepen_vitis_start_fifos(prj / "build_prj.tcl")
     else:
         print("=== [2/3] no gemm_config.json (soft-logic mapping) -> skip gemm-ip-gen ===")
+
+    # the HLS code and its IP package are the deliverable -- no build, no EDA tool needed
+    if stop_after_package:
+        print(f"=== stop_after_package: HLS code and IP package generated -> {prj} ===")
+        return hls_model
 
     print(f"=== [3/3] {backend} build (csim={csim} synth={synth} cosim={cosim}) ===")
     # clean stale project/results so [verify] can't pass on old data (Catapult's
