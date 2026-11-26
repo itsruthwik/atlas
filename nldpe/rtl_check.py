@@ -29,11 +29,12 @@ def row_codes(word, n):
     return np.array([(value >> (8 * j)) & 0xFF for j in range(n)], np.uint8).view(np.int8)
 
 
-def simulate(pkg, name, X, work, **plusargs):
+def simulate(pkg, name, X, work, run_dir=None, **plusargs):
     """Run the core <name> of the package on the rows X in Icarus; return the testbench's record.
 
     plusargs: GAP, STALL_AT, STALL_LEN, RESET_AT (see <name>_tb.v). The record: 'ins' [(row, call)], 'outs' [(call,
     last, word)], 'resets' (the count of outputs before each reset), 'err' (the error flags), 'done'.
+    run_dir: the simulator's working folder (default: the core's folder; SCVerify's Questa runs elsewhere).
     """
     pkg, work = Path(pkg), Path(work)
     work.mkdir(parents=True, exist_ok=True)
@@ -45,7 +46,8 @@ def simulate(pkg, name, X, work, **plusargs):
     if build.returncode:
         raise RuntimeError(f'iverilog failed for {name}:\n{build.stdout}{build.stderr}')
     args = [f'+X={work / "x.hex"}'] + [f'+{k}={v}' for k, v in plusargs.items()]
-    out = subprocess.run(['vvp', '-n', str(vvp), *args], cwd=pkg / name, capture_output=True, text=True).stdout
+    out = subprocess.run(['vvp', '-n', str(vvp), *args], cwd=run_dir or pkg / name, capture_output=True,
+                         text=True).stdout
     (work / f'{name}.log').write_text(out)
     rec = {'ins': [], 'outs': [], 'resets': [], 'err': None, 'done': False}
     for line in out.splitlines():

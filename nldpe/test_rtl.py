@@ -150,6 +150,24 @@ def test_preload_files_and_vtr_core():
     assert raises == 2
 
 
+def test_core_finds_its_preload_from_another_folder():
+    """SCVerify's Questa runs in the project folder: a package's core names its hex files by absolute path."""
+    W, X = rand(1, 160, 70, 21)
+    want = gc.oracle_gemm(W, X, 'identity', R, C)
+    d = core('abs_hex', W, 1, 'identity')                             # core() writes the bare file names
+    assert '$readmemh("dut_w_1_1.hex"' in (d / 'dut' / 'dut_core.v').read_text()
+    rec = rtl_check.simulate(d, 'dut', X, d / 'run_rel', run_dir=d / 'run_rel')
+    words = [word for _, _, word in rec['outs']]                      # the first cosim's failure: no weights
+    assert any('x' in w.lower() for w in words) or not np.array_equal(rows_of(rec, 70), want)
+    text = rtl.gen_core('dut', 1, 160, 70, R, C, 'identity', sim=True, hex_dir=d / 'dut')
+    folder = (d / 'dut').resolve().as_posix()
+    assert text.count(f'$readmemh("{folder}/dut_w_') == 4 and text.count('$readmemh(') == 4      # 2 x 2 crossbars
+    (d / 'dut' / 'dut_core.v').write_text(text)
+    rec = rtl_check.simulate(d, 'dut', X, d / 'run_abs', run_dir=d / 'run_abs')
+    assert rec['done'] and rec['err'] == 0 and np.array_equal(rows_of(rec, 70), want)
+    assert 'readmemh' not in rtl.gen_core('dut', 1, 160, 70, R, C, 'identity', sim=False, hex_dir=d / 'dut')
+
+
 def test_hex_helpers():
     X = np.array([[1, -1, 127, -128], [0, 2, 3, 4]], np.int8)
     assert rtl_check.hex_rows(X) == '807fff01\n04030200\n'
