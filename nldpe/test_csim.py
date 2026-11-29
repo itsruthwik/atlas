@@ -9,6 +9,7 @@ entry and the ccore's run() directly, and the outputs are compared with the orac
 import argparse
 import contextlib
 import io
+import re
 import subprocess
 import sys
 import traceback
@@ -27,7 +28,7 @@ from run_atlas_flow import run_atlas_flow
 
 AC_TYPES = Path(hls4ml.__file__).parent / 'templates' / 'catapult' / 'ac_types' / 'include'
 
-HARNESS = r"""// Test harness of one NL-DPE GEMM IP header (dut_gemm_ip.h): the stream entry, and the ccore's run() directly.
+HARNESS = r"""// Test harness of one NL-DPE GEMM IP header (dut.h): the stream entry, and the ccore's run() directly.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -42,7 +43,7 @@ template <class T, unsigned N> struct array {
     T &operator[](unsigned i) { return data[i]; }
 };
 }
-#include "dut_gemm_ip.h"
+#include "dut.h"
 struct config { static const unsigned gemm_m = M_, gemm_k = K_, gemm_n = N_; };
 typedef nnet::array<ac_fixed<8, 8, true>, K_> a_t;
 typedef nnet::array<ac_fixed<8, 8, true>, N_> r_t;
@@ -59,7 +60,7 @@ int main(int argc, char **argv) {
             for (int k = 0; k < K_; k++) beat[k] = x[m][k];
             a.write(beat);
         }
-        nnet::dut_gemm_ip_stream_const_weights<a_t, r_t, config>(a, r);
+        nnet::dut_stream_const_weights<a_t, r_t, config>(a, r);
         while (r.available(1)) {
             r_t o = r.read();
             for (int n = 0; n < N_; n++) printf("%d ", o[n].to_int());
@@ -104,7 +105,7 @@ def build(name, W, M, mode, R, C):
     K, N = W.shape
     d = Path(tp.OUT) / 'cxx' / name
     d.mkdir(parents=True, exist_ok=True)
-    (d / 'dut_gemm_ip.h').write_text(pkg.gen_header('dut', M, K, N, R, C, mode, W))
+    (d / 'dut.h').write_text(pkg.gen_header('dut', M, K, N, R, C, mode, W))
     (d / 'harness.cpp').write_text(HARNESS)
     lat = pkg.geometry(M, K, N, R, C)['core_lat']
     subprocess.run(['g++', '-std=c++17', '-O1', '-w', f'-DM_={M}', f'-DK_={K}', f'-DN_={N}', f'-DLAT_={lat}',
@@ -144,7 +145,8 @@ def test_registry():
     t = load_target('nldpe')
     assert (t.name, t.tool) == ('nldpe', 'catapult') and load_target('nldpe', 'catapult') is t
     assert [(k['name'], k['key'], k['default']) for k in t.knobs] == \
-        [('Rows', 'nldpe_rows', None), ('Cols', 'nldpe_cols', None), ('Mode', 'nldpe_mode', None)]
+        [('Rows', 'nldpe_rows', None), ('Cols', 'nldpe_cols', None), ('Mode', 'nldpe_mode', None),
+         ('WSet', 'nldpe_wset', None)]
     assert supported_tools('nldpe') == ('catapult',)
     raises(lambda: load_target('nldpe', 'vitis'), 'does not support tool')
     raises(lambda: load_target('nldpe_128x64'), 'Unknown target')
@@ -196,6 +198,11 @@ def test_normalize_config():
     raises(lambda: t.normalize_config({'g': item(), 'h': item(nldpe_rows=64)}), 'one crossbar size', SystemExit)
     raises(lambda: t.normalize_config({'g': item(nldpe_mode='tanh')}), 'Mode')                        # the knobs' types
     raises(lambda: t.normalize_config({'g': item(nldpe_rows='128')}), 'Rows')
+    # WSET: the GEMMs in model order (gemm_ip_index), whatever the order of the items; a WSet given is replaced
+    its = t.normalize_config({'c': item(gemm_ip_index=12, nldpe_wset=7), 'a': item(gemm_ip_index=10),
+                              'b': item(gemm_ip_index=11)})
+    assert {i['name']: i['nldpe_wset'] for i in its} == {'a': 0, 'b': 1, 'c': 2}, its
+    assert t.normalize_config({'g': item()})[0]['nldpe_wset'] == 0                       # no index: one GEMM
 
 
 def test_cxx_shapes():
@@ -249,7 +256,8 @@ def test_flow_equal():
     for rows, R, C in ((4, 128, 64), (1, 64, 64), (2, 100, 40)):        # M > 1; no fusion; a size of no power of 2
         ok, out = csim(package(mlp([96, 160, 48, 10], rows=rows), f'csim_m{rows}_{R}x{C}', R, C))
         assert ok and 'EQUAL: every GEMM output in C' in out and 'NOT EQUAL' not in out, out
-        assert 'C++ models linked: gemm_fc1_ccore, gemm_fc2_ccore, gemm_fc3_ccore' in out, out
+        names = [f'gemm_{R}x{C}_{k}_{n}_w{i}_ccore' for i, (k, n) in enumerate(((96, 160), (160, 48), (48, 10)))]
+        assert f"C++ models linked: {', '.join(sorted(names))}" in out, out
         assert out.count('gemm_fc1: 0 differ, gemm_fc2: 0 differ, gemm_fc3: 0 differ, model output') == 8, out
 
 
@@ -267,6 +275,36 @@ def test_manifest_keeps_the_mode():
          ('gemm_fc3', 'identity', 1, 1, 128, 64)], cores
     atlas = json.loads((prj / 'gemm_config.atlas.json').read_text())            # the knobs, by atlas's own merge
     assert {(v['target'], v['nldpe_rows'], v['nldpe_cols']) for v in atlas.values()} == {('nldpe', 128, 64)}, atlas
+
+
+def test_header_names():
+    """One header for each GEMM, named by its core and weight set: no layer name in a file name or in the C++."""
+    assert pkg.ip_name(96, 160, 128, 64, 0) == 'gemm_128x64_96_160_w0'
+    assert pkg.ip_name(1, 1, 1, 1, 12) == 'gemm_1x1_1_1_w12'                         # the smallest; two-digit WSET
+    g = package(mlp([96, 160, 48, 10]), 'csim_header_names')
+    import json
+    p = Path(g.config.get_output_dir()) / 'gemm_pkg'
+    cores = json.loads((p / 'integration_manifest.json').read_text())['cores']
+    want = ['gemm_128x64_96_160_w0', 'gemm_128x64_160_48_w1', 'gemm_128x64_48_10_w2']
+    assert [(c['header'], c['ccore']) for c in cores] == [(f'{w}.h', f'{w}_ccore') for w in want], cores
+    assert sorted(f.name for f in p.glob('*.h')) == sorted(['gemm_ip_combined.h'] + [f'{w}.h' for w in want])
+    assert not [d.name for d in p.iterdir() if d.is_dir() and d.name.startswith('gemm_fc')], 'a layer folder'
+    combined = (p / 'gemm_ip_combined.h').read_text()
+    for w in want:
+        h = (p / f'{w}.h').read_text()
+        assert f'class {w}_ccore ' in h and f'void {w}_stream_const_weights(' in h and 'gemm_fc' not in h, w
+        assert f'#include "{w}.h"' in combined, w
+    # the dispatch: hls4ml's layer index of each GEMM -> the entry of its header, in model order
+    arms = re.findall(r'gemm_ip_id == (\d+)\) \{\s*(\w+)_stream_const_weights<', combined)
+    ids = {c['name']: json.loads((p.parent / 'gemm_config.json').read_text())[c['name']]['gemm_ip_index'] for c in cores}
+    assert arms == [(str(ids[c['name']]), w) for c, w in zip(cores, want)], arms
+    assert 'gemm_fc' not in combined
+    load_target('nldpe').verify(p)                                           # the target finds its own headers
+    (p / 'gemm_ip_combined.h').rename(p / 'combined.bak')
+    try:
+        raises(lambda: load_target('nldpe').verify(p), 'not an NL-DPE package')
+    finally:
+        (p / 'combined.bak').rename(p / 'gemm_ip_combined.h')
 
 
 def test_wrong_mode_is_caught():

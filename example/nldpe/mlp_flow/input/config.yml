@@ -1,0 +1,22 @@
+# The ATLAS config of this example: the MLP 96 -> 160 -> 48 -> 10 on NL-DPE crossbars of 128 x 64, Catapult.
+# This file and the three files next to it are all the inputs; edit this file to change the flow.
+#   model.keras     the workload: a bias-free Keras MLP with seeded 8-bit weights
+#   tb_input.npy    the testbench inputs: the graph check's 8 model inputs
+#   tb_output.npy   the oracle's outputs for them; the C simulation must give the same values
+# The file names are relative to this folder. run.py gives the driver a copy with absolute paths and the output
+# folder out/project (out/run_config.yml).
+# At 128 x 64: fc1 1 x 3 crossbars with relu1 fused, fc2 2 x 1 with relu2 in soft logic, fc3 1 x 1.
+KerasModel: model.keras
+InputData: tb_input.npy
+OutputPredictions: tb_output.npy
+Backend: Catapult
+IOType: io_stream
+OutputDir: mlp_nldpe_flow
+HLSConfig:
+  Model:
+    Strategy: GEMM
+ATLASConfig:
+  Model:
+    Target: nldpe
+    Rows: 128
+    Cols: 64

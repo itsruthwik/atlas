@@ -1,10 +1,12 @@
 """The C simulation check (docs/atlas_support.md, stage 4): the generated HLS code with our IP package, run in C.
 
 hls4ml compiles the project with g++ and the package (GEMM_IP_CFLAGS = -DGEMM_IP_HEADER -I gemm_pkg), so every GEMM
-call of the generated code runs the C++ model of NL-DPE in its <layer>_ccore class. The model inputs of the graph
+call of the generated code runs the C++ model of NL-DPE in its ccore class (gemm_<R>x<C>_<K>_<N>_w<WSET>_ccore, the
+manifest's 'ccore'). The model inputs of the graph
 check go through hls4ml's trace(); each GEMM's output and the model output must equal the graph check's values (the
 NL-DPE simulator's, which the graph check holds equal to the oracle). No Catapult.
 """
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -30,7 +32,7 @@ def trace_with_package(hls_model, X):
 
 
 def cores_in(lib):
-    """The <layer>_ccore classes whose state the library holds: the proof that the IP's C++ model is linked in."""
+    """The ccore classes whose state the library holds: the proof that the IP's C++ model is linked in."""
     out = subprocess.run(['nm', '-C', str(lib)], capture_output=True, text=True, check=True).stdout
     return {word.split('::')[1] for line in out.splitlines() for word in line.split()
             if word.startswith('nnet::') and '_ccore::' in word}
@@ -47,7 +49,9 @@ def run(hls_model, inputs=None):
     y, trace, lib = trace_with_package(hls_model, X.reshape(len(inputs), -1) if M == 1 else X)
     y = np.asarray(y).reshape(len(inputs), -1)
     linked = cores_in(lib)
-    missing = [n.name for n in nodes if f'{n.name}_ccore' not in linked]
+    pkg = Path(hls_model.config.get_output_dir()) / 'gemm_pkg'
+    ccore = {c['name']: c['ccore'] for c in json.loads((pkg / 'integration_manifest.json').read_text())['cores']}
+    missing = [n.name for n in nodes if ccore.get(n.name) not in linked]
     print(f'=== C simulation: the generated HLS code with the NL-DPE IP package ({lib.name}) ===')
     print(f"  C++ models linked: {', '.join(sorted(linked)) or 'none'}")
     if missing:

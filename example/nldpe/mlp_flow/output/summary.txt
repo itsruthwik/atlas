@@ -1,0 +1,12 @@
+ATLAS flow, NL-DPE 128 x 64, example MLP 96 -> 160 -> 48 -> 10
+run        2026-11-29 14:35 on en4230429l; Catapult: /home/tools/siemens/catapult/Mgc_home/bin/catapult
+command    python run_atlas_flow.py --config out/run_config.yml --no-vtr  (exit 0)
+GEMM       gemm_fc1: [M, K, N] = [1, 96, 160], mode relu -> gemm_128x64_96_160 #(M 1, MODE 1, WSET 0), 1 x 3 crossbars
+GEMM       gemm_fc2: [M, K, N] = [1, 160, 48], mode identity -> gemm_128x64_160_48 #(M 1, MODE 0, WSET 1), 2 x 1 crossbars
+GEMM       gemm_fc3: [M, K, N] = [1, 48, 10], mode identity -> gemm_128x64_48_10 #(M 1, MODE 0, WSET 2), 1 x 1 crossbars
+crossbars  6; core modules 3 (one for each shape)
+IP copies  4 of 4 equal to rtl/ byte for byte (rtl_sim/gemm_top.v, rtl_sim/dpe_nldpe.v, rtl_vtr/gemm_top.v, rtl_vtr/dpe_blackbox.v)
+csim       C = oracle: 0 of 80 outputs differ (8 inputs)
+SCVerify   RTL = C, frame by frame: comparison count = 8; error count = 0; SCVerify: Simulation PASSED
+Catapult   3 core instances in rtl.v: gemm_128x64_96_160 #(M 1, MODE 1, WSET 0); gemm_128x64_160_48 #(M 1, MODE 0, WSET 1); gemm_128x64_48_10 #(M 1, MODE 0, WSET 2)
+timing     3.0 ns clock: latency 71 cycles, interval 26 cycles, 8 inputs in 253 cycles (SCVerify waveform)
