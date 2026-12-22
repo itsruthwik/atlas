@@ -1599,19 +1599,6 @@ def _run_vtr(prj, synth, arch=None, run_dir=None):
     return res
 
 
-def _resolve_keras_files(config, base_dir):
-    """Resolve KerasJson/KerasH5 paths from config, relative to the config file."""
-    def _abs(key):
-        v = config.get(key)
-        return str((base_dir / v).resolve()) if v else None
-
-    keras_json = _abs("KerasJson")
-    keras_h5 = _abs("KerasH5")
-    if not keras_json and not keras_h5:
-        raise ValueError("config has no KerasJson / KerasH5 model reference")
-    return keras_json, keras_h5
-
-
 def _load_keras3_model(config, base_dir):
     """Load the live Keras-3/HGQ2 model from KerasModel (.keras). Only correct path
     for HGQ2 -- hls4ml's KerasJson/KerasH5 reader is Keras-v2, can't parse it."""
@@ -1646,14 +1633,12 @@ def main(argv=None):
                     "standard hls4ml config.")
     p.add_argument("--config", required=True,
                    help="standard hls4ml config (YAML/JSON): references the model "
-                        "(KerasModel/KerasJson[+KerasH5]/KerasH5/OnnxModel) and carries "
+                        "(KerasModel/OnnxModel) and carries "
                         "HLSConfig, Backend, IOType, OutputDir")
     g = p.add_mutually_exclusive_group()
     g.add_argument("-k3", "--keras3", dest="model_api", action="store_const", const="k3",
                    help="ingest the live Keras-3 / HGQ2 model from KerasModel (.keras) via "
                         "convert_from_keras_model (default; required for HGQ bit-exactness)")
-    g.add_argument("-k2", "--keras2", dest="model_api", action="store_const", const="k2",
-                   help="ingest KerasJson + KerasH5 via hls4ml's Keras-v2 reader (legacy models)")
     g.add_argument("--qonnx", dest="model_api", action="store_const", const="qonnx",
                    help="ingest a QONNX model from OnnxModel via convert_from_onnx_model")
     p.add_argument("--no-csim", dest="csim", action="store_false", help="skip C simulation")
@@ -1695,10 +1680,6 @@ def main(argv=None):
     if args.model_api == "k3":
         model = _load_keras3_model(config, base_dir)
         keras_json = keras_h5 = None
-        frontend = "keras"
-    elif args.model_api == "k2":
-        model = None
-        keras_json, keras_h5 = _resolve_keras_files(config, base_dir)
         frontend = "keras"
     else:
         model = _load_qonnx_model(config, base_dir)
