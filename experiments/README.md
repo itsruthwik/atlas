@@ -43,21 +43,34 @@ then VPR on the same netlist for placement seeds 2, 3 and 4 (`--seeds`). Results
 
 ## Requirements
 
+See the root [`README`](../README.md) for the tool versions and setup (`make setup`, `make vtr`).
+
 - Python env: the repo `.venv` (Keras 3 / HGQ2, `hls4ml-gemm/`).
 - Catapult HLS and Questa (`vsim`, `wlf2vcd`) on `PATH` for the Catapult flows; Vitis HLS and Vivado 2024.1 for the Vitis flows.
-- VTR: set `VTR_ROOT` to a VTR checkout (with its `.venv` and `vtr_flow/`), or pass `--no-vtr`.
+- VTR: `VTR_ROOT` set to the VTR checkout that `make vtr` builds (`vtr/vtr-verilog-to-routing`; the make
+  targets default to it), or pass `--no-vtr`.
 - If `hls_model.compile()` fails with a `GLIBCXX` error, put your HLS tool's gcc runtime first on
   `LD_LIBRARY_PATH`.
 
 ## Run
 
-From the repo root:
+From the repo root, through the make targets:
 
 ```bash
-.venv/bin/python experiments/run_rf1.py                                  # all 7 x 8 runs, with VTR
-.venv/bin/python experiments/run_rf1.py --designs fc --flows catapult-cmvu --jobs 4
-.venv/bin/python -m experiments.benchmarks.fc.fc_catapult --flow catapult-cmvu   # one run
-.venv/bin/python -m experiments.benchmarks.fc.fc_catapult --help
+make smoke          # fc on catapult-cmvu, then the mlp/sop4 RTL baseline
+make fig5           # fc, conv1d, conv2d, attention on all 8 flows (Figure 5)
+make table3-hls     # mlp, cnn, transformer on all 8 flows (Table 3)
+```
+
+`JOBS=N` sets how many runs go in parallel (default 4). To select designs or flows, call the runner
+directly, with `.venv` activated and `VTR_ROOT` set:
+
+```bash
+python experiments/run_rf1.py                                  # all 7 x 8 runs, with VTR
+python experiments/run_rf1.py --designs fc --flows catapult-cmvu --jobs 4
+python experiments/run_rf1.py --dry-run                        # list the runs only
+python -m experiments.benchmarks.fc.fc_catapult --flow catapult-cmvu   # one run
+python -m experiments.benchmarks.fc.fc_catapult --help
 ```
 
 Outputs: `runs/<design>/prj_<flow>/` (VTR in `vtr_<fabric>/`, `vtr_<fabric>_seed<N>/`), logs
@@ -67,4 +80,4 @@ Outputs: `runs/<design>/prj_<flow>/` (VTR in `vtr_<fabric>/`, `vtr_<fabric>_seed
 
 `benchmarks/<d>/golden/` holds the expected outputs, written from the HGQ2 model by `tools/golden.py`
 (the only place Keras runs). A run stops if its golden is stale; refresh with
-`.venv/bin/python experiments/tools/golden.py` (`--check` to report only).
+`python experiments/tools/golden.py` (`--check` to report only).

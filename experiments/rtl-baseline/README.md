@@ -37,20 +37,29 @@ Models as in `experiments/README.md`. Each design's `README.md` describes its st
 
 ## Requirements
 
+See the root [`README`](../../README.md) for the tool versions and setup (`make setup`, `make vtr`).
+
 - Python env: the repo `.venv`.
 - A Verilog simulator on `PATH`: Vivado `xvlog`/`xelab`/`xsim` (sop4, cmvu designs) and Icarus Verilog
   `iverilog`/`vvp` (tensor_slice designs).
-- VTR: set `VTR_ROOT` to a VTR checkout (with its `.venv` and `vtr_flow/`), or pass `--no-vtr`.
+- VTR: `VTR_ROOT` set to the VTR checkout that `make vtr` builds (`vtr/vtr-verilog-to-routing`; the make
+  targets default to it), or pass `--no-vtr`.
 
 ## Run
 
-From the repo root:
+From the repo root, through the make target:
 
 ```bash
-.venv/bin/python experiments/rtl-baseline/run_rtl.py                       # all 9, simulation + VTR
-.venv/bin/python experiments/rtl-baseline/run_rtl.py --no-vtr --jobs 9     # simulation only
-.venv/bin/python experiments/rtl-baseline/run_rtl.py --models mlp --archs cmvu
-.venv/bin/python experiments/rtl-baseline/benchmarks/mlp/cmvu/tb/run_sim.py --mode perf   # one design, one run
+make table3-rtl     # all 9 designs, simulation + VTR (Table 3); JOBS=N in parallel (default 4)
+```
+
+To select designs, call the runner directly, with `.venv` activated and `VTR_ROOT` set:
+
+```bash
+python experiments/rtl-baseline/run_rtl.py                       # all 9, simulation + VTR
+python experiments/rtl-baseline/run_rtl.py --no-vtr --jobs 9     # simulation only
+python experiments/rtl-baseline/run_rtl.py --models mlp --archs cmvu
+python experiments/rtl-baseline/benchmarks/mlp/cmvu/tb/run_sim.py --mode perf   # one design, one run
 ```
 
 Outputs: `runs/<model>/<arch>/results.json` (`verification`, `sim`, `vtr`, `vtr_seeds`), the log `run.log`,

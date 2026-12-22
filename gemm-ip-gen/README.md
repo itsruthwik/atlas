@@ -1,21 +1,32 @@
 # gemm-ip-gen
 
-Generates GEMM IP blackbox / behavioral packages for hardblock **targets**:
-`tensor_slice` (an INT8 GEMM hardblock, tool: Catapult), `generic` (a
-resource-only behavioral-HLS soft kernel, tool: Vitis or Catapult), `mvau`
-(FINN's RTL MVU blackboxed into a Vitis dataflow top), `cmvu` / `cmvu_v2` /
-`cmvu_v3` (a spatial/temporal INT8 GEMM hardblock built from the `cmvu_mode1`
-block on a 4 x 8, 8 x 8 or 16 x 8 block, tool: Catapult; see below and
-`src/targets/cmvu/docs/`), and `sop4` (INT8 GEMM on 4-product dot-product
-hardblocks, tool: Catapult). Each package contains
-the RTL core (or synthesizable C++, for `generic`), an hls4ml-native C++
-wrapper, and the tool's synthesis script. A combined dispatch header is
-emitted when multiple packages are generated together.
+The ATLAS backend: generates a GEMM IP package for a hardblock **target** from a GEMM specification
+(`M`, `K`, `N`, precisions, interface). Each package contains the RTL core (or synthesizable C++, for
+`generic`), an hls4ml-native C++ wrapper, and the HLS tool's synthesis script. A combined dispatch
+header is emitted when several packages are generated together.
+
+## Targets
+
+| Target | Hardblock | Tool | Details |
+|---|---|---|---|
+| `tensor_slice` | INT8 tensor-slice systolic block | Catapult | [`src/targets/tensor_slice/README.md`](src/targets/tensor_slice/README.md) |
+| `cmvu` | `cmvu_mode1` block, 4 (K) x 8 (N) | Catapult | [`src/targets/cmvu/README.md`](src/targets/cmvu/README.md), [`docs/`](src/targets/cmvu/docs/) |
+| `cmvu_v2`, `cmvu_v3` | the same block at 8 x 8 and 16 x 8 | Catapult | as `cmvu` |
+| `sop4` | `int_sop_accum_4`, a 4-product (9x9) dot-product block with a 64-bit chain and accumulator | Catapult | [`src/targets/sop4/README.md`](src/targets/sop4/README.md) |
+| `mvau` | FINN's RTL MVU, blackboxed into a Vitis dataflow top | Vitis | [`src/targets/mvau/README.md`](src/targets/mvau/README.md) |
+| `generic` | none: resource-only behavioral-HLS soft kernel | Vitis or Catapult | |
+
+`python -m gemm_ip --list-targets` lists them; `--describe <target> [--tool <tool>]` prints a target's
+tool and knobs as JSON.
+
+`cmvu*` and `sop4` take two required knobs, `KFold` and `NFold` (`1` = the whole K / N extent is
+spatial; larger values trade blocks for temporal passes), in place of `ReuseFactor` / `FoldAxis`. Both
+are stream-interface only, with output width up to 32 bits and output rounding `RND` or `TRN`. How to
+choose the knobs for a design is in each target's README.
 
 ## Layout
 
-The framework core is thin and target-agnostic; each hardblock is a
-self-contained plugin package under `src/targets/`:
+The core is thin and target-agnostic; each hardblock is a self-contained package under `src/targets/`:
 
 ```text
 src/
@@ -23,106 +34,52 @@ src/
   targets/
     base.py         the Target contract
     tensor_slice/   geometry, rtl, golden, package, flow, tb/, run_rtl_tests
-    v_generic/      generic's Vitis implementation (tool=vitis)
-    c_generic/      generic's Catapult implementation (tool=catapult)
-    mvau/           FINN MVU blackbox (tool=vitis)
-    cmvu/           cmvu_mode1 hardblock wrapper (tool=catapult); serves cmvu,
-                    cmvu_v2 and cmvu_v3; see docs/
-    sop4/           int_sop_accum_4 hardblock wrapper (tool=catapult)
+    cmvu/           cmvu_mode1 hardblock wrapper; serves cmvu, cmvu_v2 and cmvu_v3
+    sop4/           int_sop_accum_4 hardblock wrapper
+    mvau/           FINN MVU blackbox
+    v_generic/      generic's Vitis implementation
+    c_generic/      generic's Catapult implementation
+tests/              unit and RTL tests (pytest)
+docs/               tensor_slice contracts and timing model
 ```
 
-The registered user-facing targets are `tensor_slice`, `generic`, `mvau`, `cmvu`,
-`cmvu_v2`, `cmvu_v3` and `sop4` (`python -m gemm_ip --list-targets`;
-`--describe <target> [--tool <tool>]` prints a target's tool and knobs as JSON).
+A target is one hardblock plus the HLS tool it is tied to. Its `flow.py` implements the `Target`
+contract (`geometry`, `emit_rtl`, `emit_behavioral`, `golden`, `package`, `verify`, `rtl_test`) and
+registers under a user-facing name in `gemm_ip/registry.py`. `generic` is one name with two
+implementations, chosen by tool. Adding a hardblock is a new `src/targets/<name>/` package plus a
+registry entry; the core and the other targets are untouched.
 
-### cmvu
+## Usage
 
-A spatial/temporal INT8 GEMM hardblock built by generating a Verilog wrapper
-around the vendored `cmvu_mode1` block (Catapult only; no Vitis path). The
-block is 4 (K) x 8 (N); targets `cmvu_v2` and `cmvu_v3` are the same target
-on an 8 x 8 and a 16 x 8 block, each with its own VTR fabric. Knobs
-are `KFold`/`NFold` (both required — no `FoldAxis`/`ReuseFactor`, which cmvu
-ignores): `KFold=1`/`NFold=1` means the whole K/N extent is spatial;
-larger values trade spatial blocks for temporal passes. Limits: stream
-interface only (no `io_parallel`/array); effective output width `W` up to
-32 bits; a per-block resident-tile budget of 8 (`KFold`\*`NFold`-derived
-K-passes times N-passes must fit); output rounding is `RND` or `TRN` only
-(no `SAT`/`SAT_SYM`). The target only exposes the knobs; how to choose
-them for a design (blocks vs. frame interval) is in
-`src/targets/cmvu/README.md`. See
-`src/targets/cmvu/docs/design.md` for the full set of design rules and
-`src/targets/cmvu/docs/architecture.md` / `mode_1_user_guide.md` for the
-vendored block itself.
-
-### sop4
-
-A Catapult GEMM hardblock built from `int_sop_accum_4`, a 4-product (9x9)
-dot-product block with a 64-bit chain and accumulator (Agilex VP-DSP sum-of-4
-mode). The generated wrapper builds output lanes of chained blocks over K and
-replays each row over `KFold` K passes x `NFold` output groups. Weights come from
-a ROM, or from a two-bank register store for runtime B. Knobs are `KFold`/`NFold`
-(both required). Limits: stream interface only; output width up to 32 bits;
-output rounding `RND` or `TRN` only. See `src/targets/sop4/README.md`.
-
-A **target** = one hardblock + the HLS tool(s) it's welded to. A target's
-`flow.py` implements the `Target` contract (`geometry`, `emit_rtl`,
-`emit_behavioral`, `golden`, `package`, `verify`, `rtl_test`) by delegating to
-its sibling modules (plain relative imports within the package), and
-registers under a user-facing name in `gemm_ip/registry.py`. There is exactly
-one user-facing `generic` target name; the registry resolves `(target, tool)`
-to the concrete implementation package (`v_generic` for `("generic",
-"vitis")`, `c_generic` for `("generic", "catapult")`). The CLI picks a target
-with `--target` (default: `generic`) and a tool with `--tool` (default: the
-target's own tool, which is `vitis` for `generic` and `mvau`, `catapult` for the
-rest). Adding a hardblock is a new `src/targets/<name>/` subpackage plus an
-entry in the registry — the core and other targets are untouched.
-
-## Quick start
+In the ATLAS flow the frontend writes the GEMM configuration (one entry per `Strategy: GEMM` layer, with
+`gemm_m`, `gemm_k`, `gemm_n`, `interface` and `protocol`) and the flow calls the generator; nothing here
+has to be run by hand. The generator is installed in the repo `.venv` by `make setup` (repo root) and can
+also be run on its own:
 
 ```bash
-# Fresh machine: create a venv and install everything (Python >= 3.10)
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt -e .
-source .venv/bin/activate
-
-# Already have an environment? Editable install only
-pip install -e .
-
-# Generate a single package (default target: generic, default tool: vitis)
+# default target: generic, default tool: vitis
 python -m gemm_ip --m 8 --k 8 --n 8 --name gemm_8x8x8 --output_dir ./output
 
-# tensor_slice (tool is always catapult for this target)
+# tensor_slice
 python -m gemm_ip --target tensor_slice --m 8 --k 8 --n 8 --name gemm_8x8x8 --output_dir ./output
 
-# cmvu (tool is always catapult for this target; KFold/NFold required)
+# cmvu (KFold / NFold required); cmvu_v2 / cmvu_v3 count K tiles of 8 / 16
 python -m gemm_ip --target cmvu --m 8 --k 8 --n 8 --kfold 1 --nfold 1 --name gemm_8x8x8 --output_dir ./output
-# the 8 x 8 / 16 x 8 blocks: --target cmvu_v2 / cmvu_v3 (KFold counts K tiles of 8 / 16)
 python -m gemm_ip --target cmvu_v2 --m 8 --k 16 --n 8 --kfold 2 --nfold 1 --name gemm_8x16x8 --output_dir ./output
 
-# sop4 (tool is always catapult; KFold counts 4-element K chunks, NFold output lanes)
+# sop4 (KFold counts 4-element K chunks, NFold output lanes)
 python -m gemm_ip --target sop4 --m 8 --k 16 --n 8 --kfold 2 --nfold 1 --name gemm_8x16x8 --output_dir ./output
 
 # generic under Catapult
 python -m gemm_ip --target generic --tool catapult --m 8 --k 8 --n 8 --name gemm_8x8x8 --output_dir ./output
 
-# From config file
+# from a configuration file
 python -m gemm_ip --config gemm_config.json --output_dir ./output
 ```
 
-### Catapult package script
+`--tool` defaults to the target's own tool (`vitis` for `generic` and `mvau`, `catapult` for the rest).
 
-`generate_catapult_pkg.py` is a thin wrapper over the same generator (default
-target: `generic`):
-
-```bash
-python generate_catapult_pkg.py --m 8 --k 8 --n 8 --name gemm_8x8x8
-```
-
-The config file is written automatically by hls4ml when `Strategy: GEMM` is
-set for a layer. Each entry carries `gemm_m`, `gemm_k`, `gemm_n`,
-`interface`, and `protocol` metadata.
-
-## Package properties
+## Generated package
 
 Shown for `tensor_slice`, the reference package. `cmvu*` and `sop4` packages are Catapult
 packages of the same shape but stream-interface only, with a SystemVerilog wrapper (and
@@ -141,7 +98,7 @@ vendored block sources) in place of the single `_core.v`; `generic` has no RTL c
 | Core output lane | `out_width` (from `output_precision`; 8 by default) |
 | Result type | `output_precision` (two-stage round-half-up + wrap in the core; the wrapper is a pure unpack) |
 
-## Generated outputs
+### Files
 
 For a package named `<name>`:
 
@@ -156,7 +113,7 @@ For a package named `<name>`:
 | `catapult_gemm_blackboxes.tcl` | Catapult file-add helper |
 | `integration_manifest.json` | Package metadata for multi-layer models |
 
-## Interfaces
+### Interfaces
 
 Typed hls4ml adapters are emitted for both integration styles:
 
@@ -171,25 +128,20 @@ preserved in `integration_manifest.json`.
 
 ## Testing
 
-The RTL-level regression generates the structural combined core + a self-checking
-testbench for a spread of shapes and runs them under Icarus Verilog:
+From the repo root, `make test` runs the unit and RTL tests in `tests/` with pytest. Tests that need
+Catapult, Vivado `xsim` or Icarus Verilog skip when the tool is absent; the cmvu and sop4 RTL tests need
+Icarus Verilog 12.0 or later.
+
+The tensor_slice RTL regression generates the structural combined core (a grid of
+`tensor_slice_int8_atlas` tiles) and a self-checking testbench for a spread of shapes, and runs them
+under Icarus Verilog:
 
 ```bash
-# 10 shapes x 3 seeds (structural combined core, linked with the slice model)
-src/targets/tensor_slice/run_rtl_tests.sh
-
-# a subset
+src/targets/tensor_slice/run_rtl_tests.sh                                   # 10 shapes x 3 seeds
 src/targets/tensor_slice/run_rtl_tests.sh --cases 8x8x8 16x16x16 --seeds 1 7
 ```
 
-The regression simulates the structural combined core (a grid of
-`tensor_slice_int8_atlas` tiles) under Icarus Verilog, compiling with
-`-DSYNTHESIS` and linking the slice model. The same
-regression is reachable through the target contract as `Target.rtl_test(...)`.
-The tool-level bar — a real Catapult C-synth + QuestaSim C-vs-RTL cosim — is
-covered under **Catapult SCVerify** below.
-
-## Catapult SCVerify
+### Catapult SCVerify
 
 For Catapult 2026.1+ with QuestaSIM:
 
@@ -205,7 +157,7 @@ make -f scverify/Verify_concat_sim_rtl_v_msim.mk sim
 The structural core is used for both simulation and synthesis. SCVerify compares
 the C++ model against the RTL.
 
-## Reference (tensor_slice)
+## Reference
 
 - `docs/rtl_contract.md` — tensor_slice RTL port interfaces, data layout, synth protocol
 - `docs/gemm-ip-integration.md` — tensor_slice hls4ml contract, wrapper phases, verification
