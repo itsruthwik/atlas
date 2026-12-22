@@ -30,3 +30,6 @@ examples*
 # local only: remote VTR batches and cached VPR router lookaheads (VPR computes one when absent)
 vtr/run_vtr_remote.py
 vtr/*.capnp
+
+# local pip download leftovers
+/*.whl

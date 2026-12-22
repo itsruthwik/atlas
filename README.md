@@ -12,142 +12,75 @@ a standard HLS tool (Catapult/Vitis) and then implementation (VTR/Vivado).
 The frontend and backend meet at a GEMM specification — `(M, N, K)`, precisions, interface
 (`io_stream` | `io_parallel`) and input mode (weight-stationary | dual-dynamic).
 The frontend is independent of the hardblock; the backend is independent of the model.
-[`docs/gemm-contract.md`](docs/gemm-contract.md) documents that seam: what crosses it, which
-side owns each decision, and where the two currently disagree.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
 | [`hls4ml-gemm/`](hls4ml-gemm/) | hls4ml with the GEMM-IP passes, templates and writers (Catapult and Vitis backends) |
-| [`gemm-ip-gen/`](gemm-ip-gen/) | GEMM core generator — Verilog cores, wrappers, C++ behavioural model, integration manifest |
-| [`run_atlas_flow.py`](run_atlas_flow.py) | end-to-end driver: hls4ml config in, hls4ml + gemm-ip-gen + backend build + VTR out ([`docs/run_atlas_flow.md`](docs/run_atlas_flow.md)) |
-| [`vtr/`](vtr/) | VTR architecture XMLs (one fabric per hard-block target), cached router lookaheads, `run_vtr.py` and the batch runner `run_vtr_remote.py` |
-| `example/` | live-model scripts and ready-to-run hls4ml configs |
+| [`gemm-ip-gen/`](gemm-ip-gen/) | GEMM core generator: Verilog cores, wrappers, C++ behavioural model, integration manifest |
+| [`HGQ2/`](HGQ2/) | the HGQ2 quantization library used by the frontend |
+| [`vtr/`](vtr/) | VTR architecture XMLs (one fabric per hardblock), the SDC, `run_vtr.py`, and VTR itself as a submodule (`vtr/vtr-verilog-to-routing`) |
+| [`experiments/`](experiments/) | the paper's benchmarks (seven designs x eight flows) with goldens and the batch runner `run_rf1.py` ([`README`](experiments/README.md)) |
 
-## Quickstart
+## Requirements
+
+- Linux x86-64 (RHEL 8 or compatible), no GPU.
+- CPython 3.10, 3.11 or 3.12; GCC/G++ with C++17, CMake, Bison, Flex and `git` (to build VTR).
+- Siemens Catapult HLS 2026.1 with Questa (`catapult`, `vsim`, `wlf2vcd` on `PATH`) for the Catapult flows.
+- AMD Vitis HLS and Vivado 2024.1 with Versal XCVE2802 device support, for the Vitis flows and for
+  simulating the sop4 and cmvu RTL baselines (`xvlog`/`xelab`/`xsim`).
+- Icarus Verilog 12.0 or later (`iverilog`, `vvp` on `PATH`).
+
+The EDA tools and their licenses come from your shell. If a run fails with a `GLIBCXX` error, put the
+HLS tool's gcc runtime first on `LD_LIBRARY_PATH`.
+
+## Setup
 
 ```bash
 cd atlas                # the artifact root
-make setup              # .venv (Keras-3 / HGQ2)
-make setup KERAS2=1     # also build .venv-keras2 (legacy Keras-2 / QKeras)
+make setup              # Python environment in .venv
+make vtr                # fetch and build VTR in vtr/vtr-verilog-to-routing
+source .venv/bin/activate
+export VTR_ROOT=$PWD/vtr/vtr-verilog-to-routing
 ```
 
-`.venv` and `.venv-keras2` are mutually exclusive frontends: HGQ2 models go through `.venv`,
-QKeras models through `.venv-keras2`. Each carries gemm-ip-gen; the EDA tools (Catapult, Vitis,
-Vivado, VTR) come from your shell, not from the venvs.
+`make setup` uses `python3`; pass `PYTHON=python3.12` to choose another interpreter (same for `make vtr`).
+Third-party Python packages are pinned in [`constraints.txt`](constraints.txt).
+`make vtr` needs network access to GitHub and uses all cores (`VTR_JOBS=N` to limit).
 
-# Examples:
+## Running the paper's experiments
 
-## Running live models
-
-Models in [`example/`](example/) can be directly run
-each dumps the pre-codegen graph by default and runs the full flow with `--flow`:
+Each target runs from the artifact root. Every run is checked bit-exact against a stored golden
+(csim == RTL simulation == golden), then placed and routed with VTR: one full flow, then VPR on the same
+netlist for placement seeds 2, 3 and 4.
 
 ```bash
-.venv/bin/python example/mlp3.py           # graph only, no EDA tool
-.venv/bin/python example/mlp3.py --flow    # full GEMM flow
+make smoke          # one layer on one flow, then one RTL baseline: checks the installation
+make fig5           # layer-level benchmarks (Figure 5)
+make table3-hls     # full models through hls4ml and ATLAS (Table 3)
+make table3-rtl     # full models as handwritten RTL (Table 3)
 ```
 
-## Running a config through the flow
+`JOBS=N` sets how many runs go in parallel (default 4; each VPR run uses up to 8 threads), e.g.
+`make fig5 JOBS=8`. The targets call `experiments/run_rf1.py` and `experiments/rtl-baseline/run_rtl.py`;
+run those directly to select designs or flows (`--help`, `--dry-run`).
 
-`run_atlas_flow.py` drives a design from a standard hls4ml config (YAML/JSON). The
-`example/configs/` carries ready-to-run MLP configs for both frontends — pick the frontend's
-venv, and select the frontend with `-k3` (HGQ2, default) or `-k2` (QKeras legacy):
+### Outputs
 
-HGQ2 (Keras-3) — `.venv`, `-k3`:
+| Runner | Results | Logs |
+|---|---|---|
+| `run_rf1.py` | `experiments/runs/<design>/prj_<flow>/results.json` | `experiments/runs/<design>/<flow>.log` |
+| `run_rtl.py` | `experiments/rtl-baseline/runs/<model>/<arch>/results.json` | `run.log` next to it |
 
-```bash
-# Vitis baseline (native hls4ml io_stream, no GEMM IP)
-.venv/bin/python run_atlas_flow.py --config example/configs/hgq2/mlp/config-files/mlp_tiny_baseline_vitis_config.yml
-# GEMM via the mvau target, Vitis
-.venv/bin/python run_atlas_flow.py --config example/configs/hgq2/mlp/config-files/mlp_tiny_mvau_vitis_config.yml
-```
+In `results.json`, the full VTR flow is under `vtr_by_arch` (`vtr` for the RTL baselines) and the
+per-seed runs under `vtr_by_arch_seeds` (`vtr_seeds`); each holds the block usage (CLB, memory, DSP,
+hardblock counts) and the timing summary (Fmax). Latency and interval in cycles come from RTL simulation
+(`sim` for the RTL baselines). The paper reports the mean over the placement seeds.
 
-QKeras (Keras-2 legacy) — `.venv-keras2`, `-k2`:
-
-```bash
-# Vitis baseline (native hls4ml io_stream, no GEMM IP)
-.venv-keras2/bin/python run_atlas_flow.py -k2 --config example/configs/qkeras/mlp/config-files/mlp_baseline_vitis_config.yml
-# GEMM via the mvau target, Vitis
-.venv-keras2/bin/python run_atlas_flow.py -k2 --config example/configs/qkeras/mlp/config-files/mlp_mvau_vitis_config.yml
-```
-
-The runner takes a config and a handful of flags (all but `--config` optional):
-
-| Flag | Effect |
-|---|---|
-| `--config PATH` | required; hls4ml config (YAML/JSON) naming the model, `HLSConfig`, `Backend`, `IOType`, `OutputDir`, `ATLASConfig` |
-| `-k3` / `--keras3` (default), `-k2` / `--keras2`, `--qonnx` | model ingest, mutually exclusive: live Keras-3 / HGQ2 model (`KerasModel`), legacy `KerasJson` + `KerasH5`, or a QONNX model (`OnnxModel`) |
-| `--no-csim` | skip C simulation |
-| `--no-synth` | skip synthesis (this also skips VTR, which needs the synthesized RTL) |
-| `--skip-cosim` (alias `--no-cosim`) | skip RTL cosim, which runs by default |
-| `--impl` | after csynth, run the full Vivado synth + place + route on the exported RTL (needs `vivado` and a licensed part; off by default) |
-| `--skip-vtr` (alias `--no-vtr`) | skip VTR place-and-route, which runs by default after synthesis and needs `VTR_ROOT` (otherwise it is skipped with a note) |
-| `--dump-graph` | write the pre-codegen graph to `<output_dir>/graph_dump.json`, then continue |
-| `--graph-only` | stop after convert (no write, gemm-ip-gen or build, so no EDA tool); implies `--dump-graph` |
-| `--codegen-only` (alias `--write-only`) | stop after hls4ml codegen (convert + write); no gemm-ip-gen, no csim / synthesis / cosim, so no EDA tool |
-| `--fifo-auto` | size every inter-layer FIFO from a paced deep-FIFO reference cosim first, then run with those depths in place of the config's `InputFifoDepth` entries |
-
-See [`docs/run_atlas_flow.md`](docs/run_atlas_flow.md) for the semantics of each.
-
-## Enabling the GEMM path for a layer in an hls4ml config:
-
-```python
-config['LayerName'][layer]['Strategy'] = 'GEMM'
-```
-
-`Strategy: 'GEMM'` is the single opt-in, and resolves at `Model`, `LayerType` or `LayerName`
-level — so a model-wide default is just `config['Model']['Strategy'] = 'GEMM'`. Supported for
-Dense, Conv1D, Conv2D and EinsumDense; conv layers require `channels_last`, valid padding and
-no dilation (any stride: strided convs go through an im2col stage), and anything outside that
-is rejected with an error. See [`hls4ml-gemm/GEMM_IP_PATH.md`](hls4ml-gemm/GEMM_IP_PATH.md) for
-the lowering.
-
-Selecting the gemm-ip-gen target (`ATLASConfig`) — when driving a design through
-`run_atlas_flow.py`, the config file carries a top-level `ATLASConfig` section (a
-sibling of `HLSConfig`, consumed only by the runner and never passed to hls4ml) that
-names which gemm-ip-gen target generates the IP:
-
-```yaml
-ATLASConfig:
-  Model:
-    Target: tensor_slice        # tensor_slice | generic | mvau | cmvu | cmvu_v2 | cmvu_v3 | sop4 — model-wide default
-    Backend: catapult         # model-level; the run backend / tool source of truth
-  LayerName:
-    attn_qk:
-      Target: generic         # per-layer override (LayerName > Model)
-```
-
-`Backend` and `Target` follow an all-or-nothing rule: specify both, or neither. If
-neither is given, the flow defaults to `Backend: Vitis` + `Target: generic` (a
-weld-consistent pair), so a GEMM design runs with no `ATLASConfig` at all.
-
-`Target` resolves per layer (`LayerName > Model`); a bare
-`ATLASConfig: { Target: … }` is shorthand for `Model.Target`.
-`Backend` is model-level (`ATLASConfig.Model.Backend`, else the legacy top-level `Backend`);
-every resolved `Target` must be welded to that backend's tool (checked against gemm-ip-gen, not a
-hardcoded table), so an incompatible target errors and mixed-tool builds cannot arise.
-Baseline/soft-logic designs emit no GEMM IP and need no `Target`.
-
-The registered gemm-ip-gen targets (`python -m gemm_ip --list-targets`):
-
-| Target | Hardblock | Tool | VTR fabric (`vtr/`) |
-|---|---|---|---|
-| `generic` | resource-only soft-logic kernel (no hardblock) | Vitis or Catapult | none |
-| `tensor_slice` | INT8 tensor-slice systolic block | Catapult | tensor_slice (default fabric) |
-| `mvau` | DSP58 dot product mode | Vitis | n/a (Vitis) |
-| `cmvu` | `cmvu_mode1` block, 4 (K) x 8 (N) | Catapult | `cmvu` |
-| `cmvu_v2` | same block, 8 x 8 | Catapult | `cmvu_v2` |
-| `cmvu_v3` | same block, 16 x 8 | Catapult | `cmvu_v3` |
-| `sop4` | `int_sop_accum_4` 4-product (9x9) dot-product block | Catapult | base complex-DSP fabric (sum-of-4 accum mode) |
-
-`cmvu*` and `sop4` take required `KFold` / `NFold` per-layer knobs (K / N temporal pass counts;
-`1` = fully spatial) instead of `ReuseFactor` / `FoldAxis`; they are stream-interface only. See
-[`gemm-ip-gen/src/targets/cmvu/README.md`](gemm-ip-gen/src/targets/cmvu/README.md) and
-[`gemm-ip-gen/src/targets/sop4/README.md`](gemm-ip-gen/src/targets/sop4/README.md).
-A design may use one hard-block target (plus `generic` layers), except `tensor_slice` + `cmvu`,
-which share a mixed fabric; any other mix of hard-block targets is rejected at the VTR step.
+See [`experiments/README.md`](experiments/README.md) and
+[`experiments/rtl-baseline/README.md`](experiments/rtl-baseline/README.md) for the designs, the method
+and the remaining options.
 
 ## License
 

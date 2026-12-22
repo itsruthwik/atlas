@@ -91,3 +91,28 @@ def test_catapult_targets_get_renamed_dispatchers_and_a_forwarding_header():
             "        tensor_slice__gemm_stream<data0_T, data1_T, res_T, CONFIG_T>(a_stream, b_stream, res_stream);") in top
     # entry points no target defines are not emitted
     assert "void gemm_array(" not in top
+
+
+def test_single_shared_entry_target_keeps_its_entry_points():
+    # Vitis generic + mvau (run_atlas_flow passes the real sub headers): generic alone defines
+    # the hls4ml entry points, on hls::stream. They must stay the real nnet:: definitions --
+    # no ac_channel forwarders, no renaming -- and the whole-model header stays a union.
+    subs = {"generic": ghls.combined_header([]), "mvau": mpkg.gen_combined_header([])}
+    before = dict(subs)
+    top = unified_combined_header(_LAYERS, subs)
+    assert subs == before
+    assert "void gemm_stream_const_weights(hls::stream<data_T>" in subs["generic"]
+    assert "generic__" not in subs["generic"] and "generic__" not in top
+    assert "ac_channel" not in top and "gemm_ip_id" not in top and "namespace nnet" not in top
+    assert top.count('#include "mvau/gemm_ip_combined.h"') == 1
+    assert top.count('#include "generic/gemm_ip_combined.h"') == 1
+
+
+def test_single_shared_entry_target_on_the_shared_guard_gets_its_own_guard():
+    layers = [{"name": "gemm_proj", "id": 5, "target": "cmvu"}]
+    subs = {"cmvu": _CATAPULT_SUB.format(i=5, n="gemm_proj")}
+    top = unified_combined_header(layers, subs)
+    assert "#ifndef GEMM_IP_COMBINED_CMVU_H_" in subs["cmvu"]
+    assert "GEMM_IP_COMBINED_H_" not in subs["cmvu"].replace("GEMM_IP_COMBINED_CMVU_H_", "")
+    assert "void gemm_stream_const_weights(ac_channel<data_T>" in subs["cmvu"]
+    assert "#ifndef GEMM_IP_COMBINED_H_" in top and "cmvu__" not in top

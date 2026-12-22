@@ -194,7 +194,7 @@ covered under **Catapult SCVerify** below.
 For Catapult 2026.1+ with QuestaSIM:
 
 ```bash
-python -m gemm_ip --m 8 --k 8 --n 8 --name gemm_8x8x8 --output_dir ./pkg
+python -m gemm_ip --target tensor_slice --m 8 --k 8 --n 8 --name gemm_8x8x8 --output_dir ./pkg
 cd pkg/gemm_8x8x8
 catapult -shell -f run_catapult.tcl   # synthesis
 cd gemm_8x8x8_proj/gemm_8x8x8_sol.v1

@@ -2,7 +2,7 @@
 """Run a model end-to-end through the ATLAS GEMM-IP flow (hls4ml + gemm-ip-gen).
 
 Library: `run_atlas_flow(...)`. CLI: `--config <hls4ml_config>`.
-See docs/run_atlas_flow.md for the full flow and the ATLASConfig contract.
+See README.md for the flags and the ATLASConfig contract.
 """
 
 import argparse

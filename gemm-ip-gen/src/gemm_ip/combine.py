@@ -17,6 +17,11 @@ serve all of them. Targets come in two styles:
   gives each such header its own guard and renames its four entry points to
   ``<target>__<entry>``; the whole-model header then defines the real entry points, which
   forward each layer, by its id, to its target's renamed dispatcher.
+
+The renaming is only needed when two or more targets of the design define the shared entry
+points. With a single such target (e.g. Vitis ``generic`` next to ``mvau``, where ``generic``
+is the one soft-logic definition of the hls4ml entry points) its definitions are the real
+ones and the whole-model header stays a plain union.
 """
 import re
 
@@ -66,9 +71,11 @@ def unified_combined_header(layers, sub_headers=None):
 
     ``layers``: ordered ``[{"name": str, "id": int, "target": str, ...}]``.
     ``sub_headers``: ``{target: text}`` of each target's combined header, or None.
-    Returns the header text. When any sub header defines the shared entry points, also
-    rewrites those entries of ``sub_headers`` in place (see
-    :func:`rename_shared_entry_points`); the caller writes them back.
+    Returns the header text. When two or more sub headers define the shared entry points,
+    also rewrites those entries of ``sub_headers`` in place (see
+    :func:`rename_shared_entry_points`); the caller writes them back. A single such header
+    keeps its entry points and only gets a target-specific guard if it still uses the
+    shared one (which this whole-model header takes).
     """
     targets = []
     for l in layers:
@@ -77,7 +84,12 @@ def unified_combined_header(layers, sub_headers=None):
     incs = "".join(f'#include "{t}/gemm_ip_combined.h"\n' for t in targets)
     shared = [t for t in targets
               if sub_headers is not None and defines_shared_entry_points(sub_headers.get(t, ""))]
-    if not shared:
+    if len(shared) == 1:
+        # one definition of the entry points: nothing to disambiguate, keep it as is
+        t = shared[0]
+        sub_headers[t] = re.sub(rf"\b{_SHARED_GUARD}\b", f"GEMM_IP_COMBINED_{t.upper()}_H_",
+                                sub_headers[t])
+    if len(shared) < 2:
         return (
             "#ifndef GEMM_IP_COMBINED_H_\n"
             "#define GEMM_IP_COMBINED_H_\n\n"

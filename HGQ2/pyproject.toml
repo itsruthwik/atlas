@@ -49,6 +49,8 @@ include-package-data = true
 package-dir = { "" = "src" }
 
 [tool.setuptools_scm]
+# No release tag is reachable in the ATLAS artifact repo, and archive downloads carry no git metadata.
+fallback_version = "0.2.0+atlas"
 write_to = "src/hgq/_version.py"
 
 [tool.ruff]

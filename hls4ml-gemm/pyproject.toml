@@ -93,6 +93,8 @@ packages = [ "hls4ml" ]
 include-package-data = true
 
 [tool.setuptools_scm]
+# No v* tag is reachable in the ATLAS artifact repo, and archive downloads carry no git metadata.
+fallback_version = "1.3.0+atlas"
 version_scheme = "release-branch-semver"
 git_describe_command = [
   "git",

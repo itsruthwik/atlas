@@ -19,6 +19,7 @@ tool-free tests, but are not separately packaged here.
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from . import hls as _hls
