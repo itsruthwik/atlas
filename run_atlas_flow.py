@@ -123,6 +123,22 @@ def _resolve_gemm_knobs(atlas_config, layer_name, target, tool):
     return out
 
 
+def _needs_gemm_activation_fusion(atlas_config, default_target=None):
+    """True if any layer or model default targets nldpe (uses Dual-Compute fusion)."""
+    if str(default_target or "").lower() == "nldpe":
+        return True
+    if not atlas_config:
+        return False
+    if str(atlas_config.get("Target", "")).lower() == "nldpe":
+        return True
+    if str(atlas_config.get("Model", {}).get("Target", "")).lower() == "nldpe":
+        return True
+    for lcfg in (atlas_config.get("LayerName") or {}).values():
+        if isinstance(lcfg, dict) and str(lcfg.get("Target", "")).lower() == "nldpe":
+            return True
+    return False
+
+
 def _needs_dataflow_pipeline(hls_config, atlas_config, backend, default_target=None):
     """True if any GEMM layer resolves to Target generic under tool "vitis" (needs
     DATAFLOW; hls4ml's auto PipelineStyle only sets it for Strategy 'resource')."""
@@ -661,6 +677,10 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
               "(a GEMM layer resolves to Target generic under tool vitis, whose "
               "resource-only kernel needs the top-level DATAFLOW pragma to avoid "
               "being flattened by a function-level PIPELINE pragma)")
+    if "FuseGemmActivation" not in model_hls_cfg and _needs_gemm_activation_fusion(atlas_config, default_target):
+        model_hls_cfg["FuseGemmActivation"] = True
+        print("ATLAS: setting HLSConfig.Model.FuseGemmActivation: True "
+              "(a layer targets nldpe, which fuses direct Gemm -> Activation pairs)")
 
     print(f"=== [1/3] hls4ml convert + write ({backend}, {io_type}) -> {prj} ===")
     # firmware doesn't depend on the GEMM IP; package pulled in at build time via
