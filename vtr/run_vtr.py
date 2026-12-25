@@ -44,6 +44,7 @@ CMVU_V2_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v2
 CMVU_V3_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v3.xml"
 SOP4_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.xml"
 TS_CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.ts_cmvu.xml"
+NLDPE_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_512x128.xml"
 ARCH_BY_TARGET = {
     "tensor_slice": DEFAULT_ARCH,
     "cmvu": CMVU_ARCH,
@@ -54,6 +55,8 @@ ARCH_BY_TARGET = {
     "sop4": SOP4_ARCH,
     # Mixed fabric for designs with tensor_slice and cmvu layers (210 TS + 840 CMVU 4x8).
     "ts_cmvu": TS_CMVU_ARCH,
+    # 512x128 NL-DPE fabric (11x2 nldpe columns = 341 sites, ~2,101.5M MWTA).
+    "nldpe": NLDPE_ARCH,
 }
 
 # cmvu vendored sources that must never reach VTR as plain -include Verilog:
@@ -72,6 +75,14 @@ CMVU_VENDORED_EXCLUDE = ("cmvu_mode1.sv", "cmvu_w_mem.sv")
 # (int_sop_accum_4_vtr_blackbox.sv), never the behavioral model.
 SOP4_VENDORED_EXCLUDE = ("int_sop_accum_4.sv",)
 
+# nldpe's vendored simulation models: VTR must only see nldpe_block_vtr_blackbox.v.
+NLDPE_VENDORED_EXCLUDE = (
+    "nldpe_acam_array.v",
+    "nldpe_acam_unit.v",
+    "nldpe_xbar.v",
+    "nldpe_block.v",
+)
+
 # VPR --write_block_usage files. VPR runs in run_dir/temp, so the relative names land
 # there, and -delete_intermediate_files leaves .json alone.
 BLOCK_USAGE_JSON = "block_usage.json"
@@ -85,8 +96,9 @@ RES_TOKENS = {
     "memory": "MEM",
     "cmvu": "CMVU",  # the cmvu arch's tile name (its pb_type root)
     "dsp_top": "DSP",
+    "nldpe": "NLDPE",
 }
-RES_COLS = ["IO", "CLB", "TS", "MEM", "CMVU", "DSP"]
+RES_COLS = ["IO", "CLB", "TS", "MEM", "CMVU", "DSP", "NLDPE"]
 
 
 def preprocess(concat_rtl, out_v):
@@ -108,7 +120,7 @@ def preprocess(concat_rtl, out_v):
 # head only to ignore its dangling cascade_in, which changes nothing VTR cares
 # about (the arch block is identical either way), so the override is commented
 # out before the netlist reaches VTR.
-HARD_BLOCK_MODULES = ("cmvu_mode1", "tensor_slice_int8_atlas", "int_sop_accum_4")
+HARD_BLOCK_MODULES = ("cmvu_mode1", "tensor_slice_int8_atlas", "int_sop_accum_4", "nldpe_block")
 
 
 # The cmvu wrapper feeds its hard blocks a gated clock (an integrated clock gate:
@@ -174,7 +186,7 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
         vtr_root / "vtr_flow" / "scripts" / "run_vtr_flow.py")
 
     exclude_names = {f"{top}.v", "tensor_slice_int8_atlas.v", *CMVU_VENDORED_EXCLUDE,
-                     *SOP4_VENDORED_EXCLUDE}
+                     *SOP4_VENDORED_EXCLUDE, *NLDPE_VENDORED_EXCLUDE}
     includes = []
     for pattern in ("*.v", "*.sv"):
         for v in sorted(design_v.parent.glob(pattern)):
