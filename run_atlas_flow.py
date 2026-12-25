@@ -1562,7 +1562,7 @@ def _design_gemm_targets(prj):
 # opposed to "generic", which is soft logic and needs none). A design mixing
 # two of these can't pick a single arch.
 # The cmvu variants (4 x 8, 8 x 8, 16 x 8 blocks) are separate fabrics.
-_HARDBLOCK_TARGETS = {"tensor_slice", "cmvu", "cmvu_v2", "cmvu_v3", "sop4"}
+_HARDBLOCK_TARGETS = {"tensor_slice", "cmvu", "cmvu_v2", "cmvu_v3", "sop4", "nldpe"}
 
 
 def _pick_vtr_arch(prj, run_vtr):
@@ -1617,6 +1617,8 @@ def _vtr_inputs(prj):
         inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_regbank.sv")))
         # sop4: the int_sop_accum_4 blackbox stub (the wrapper is in the export).
         inc_files.extend(sorted(gemm_pkg.glob("**/int_sop_accum_4_vtr_blackbox.sv")))
+        # nldpe: the 7-port nldpe_block blackbox stub (the wrapper is in the export).
+        inc_files.extend(sorted(gemm_pkg.glob("**/nldpe_block_vtr_blackbox.v")))
     return (hits[0] if hits else None), inc_files
 
 
