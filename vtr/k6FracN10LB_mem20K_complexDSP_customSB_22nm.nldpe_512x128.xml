@@ -715,7 +715,27 @@
         <fc in_type="frac" in_val="0.15" out_type="frac" out_val="0.10">
           <fc_override fc_type="frac" fc_val="0" port_name="clk"/>
         </fc>
-        <pinlocations pattern="spread"/>
+        <!-- <pinlocations pattern="spread"/> -->
+        <pinlocations pattern="custom">
+          <loc side="left"  xoffset="0" yoffset="0">nldpe.clk nldpe.rst_n nldpe.start nldpe.prec[3:0] nldpe.data_in[21:0] nldpe.out_valid nldpe.data_out[5:0]</loc>
+          <loc side="right" xoffset="1" yoffset="0">nldpe.data_in[50:22] nldpe.data_out[13:6]</loc>
+          <loc side="left"  xoffset="0" yoffset="1">nldpe.data_in[79:51] nldpe.data_out[21:14]</loc>
+          <loc side="right" xoffset="1" yoffset="1">nldpe.data_in[108:80] nldpe.data_out[29:22]</loc>
+          <loc side="left"  xoffset="0" yoffset="2">nldpe.data_in[137:109] nldpe.data_out[36:30]</loc>
+          <loc side="right" xoffset="1" yoffset="2">nldpe.data_in[166:138] nldpe.data_out[43:37]</loc>
+          <loc side="left"  xoffset="0" yoffset="3">nldpe.data_in[195:167] nldpe.data_out[50:44]</loc>
+          <loc side="right" xoffset="1" yoffset="3">nldpe.data_in[224:196] nldpe.data_out[57:51]</loc>
+          <loc side="left"  xoffset="0" yoffset="4">nldpe.data_in[253:225] nldpe.data_out[64:58]</loc>
+          <loc side="right" xoffset="1" yoffset="4">nldpe.data_in[282:254] nldpe.data_out[71:65]</loc>
+          <loc side="left"  xoffset="0" yoffset="5">nldpe.data_in[311:283] nldpe.data_out[78:72]</loc>
+          <loc side="right" xoffset="1" yoffset="5">nldpe.data_in[340:312] nldpe.data_out[85:79]</loc>
+          <loc side="left"  xoffset="0" yoffset="6">nldpe.data_in[369:341] nldpe.data_out[92:86]</loc>
+          <loc side="right" xoffset="1" yoffset="6">nldpe.data_in[398:370] nldpe.data_out[99:93]</loc>
+          <loc side="left"  xoffset="0" yoffset="7">nldpe.data_in[427:399] nldpe.data_out[106:100]</loc>
+          <loc side="right" xoffset="1" yoffset="7">nldpe.data_in[455:428] nldpe.data_out[113:107]</loc>
+          <loc side="left"  xoffset="0" yoffset="8">nldpe.data_in[483:456] nldpe.data_out[120:114]</loc>
+          <loc side="right" xoffset="1" yoffset="8">nldpe.data_in[511:484] nldpe.data_out[127:121]</loc>
+        </pinlocations>
         <switchblock_locations pattern="all"/>
       </sub_tile>
     </tile>
