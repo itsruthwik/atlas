@@ -780,9 +780,9 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
                     continue
                 if mdata.get("package_format") == "single_top_catapult_nldpe_behavioral":
                     raise SystemExit(
-                        "ATLAS: target 'nldpe' currently provides a csim behavioral twin only "
-                        "(no RTL blackbox yet); run with synth=False, cosim=False until RTL "
-                        "emission is implemented."
+                        "ATLAS: target 'nldpe' KTiledActMode='digital' is csim-only "
+                        "(no synthesizable RTL core); switch to KTiledActMode='acam' "
+                        "or run with synth=False, cosim=False."
                     )
 
     print(f"=== [3/3] {backend} build (csim={csim} synth={synth} cosim={cosim}) ===")
@@ -1593,12 +1593,13 @@ def _pick_vtr_arch(prj, run_vtr):
                 f"VTR: no arch XML for GEMM target '{hard[0]}' in "
                 f"run_vtr.ARCH_BY_TARGET; add that target's fabric first.")
         if hard[0] == "nldpe":
-            for mp in (prj / "gemm_pkg" / "integration_manifest.json",
-                       prj / "gemm_pkg" / "nldpe" / "integration_manifest.json"):
+            for mp in (prj / "gemm_pkg" / "nldpe" / "integration_manifest.json",
+                       prj / "gemm_pkg" / "integration_manifest.json"):
                 if mp.is_file():
                     mdata = json.loads(mp.read_text())
                     for core in mdata.get("cores", []):
-                        cr, cc = core.get("R", 512), core.get("C", 128)
+                        cr = core.get("R") or 512
+                        cc = core.get("C") or 128
                         if (int(cr), int(cc)) != (512, 128):
                             raise SystemExit(
                                 f"VTR: nldpe core '{core.get('name')}' uses crossbar {cr}x{cc}, "
@@ -1625,12 +1626,16 @@ def _vtr_inputs(prj):
     inc_files = []
     gemm_pkg = prj / "gemm_pkg"
     if gemm_pkg.is_dir():
-        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_mode1_vtr_blackbox.sv")))
-        inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_regbank.sv")))
-        # sop4: the int_sop_accum_4 blackbox stub (the wrapper is in the export).
-        inc_files.extend(sorted(gemm_pkg.glob("**/int_sop_accum_4_vtr_blackbox.sv")))
-        # nldpe: the 7-port nldpe_block blackbox stub (the wrapper is in the export).
-        inc_files.extend(sorted(gemm_pkg.glob("**/nldpe_block_vtr_blackbox.v")))
+        targets = _design_gemm_targets(prj)
+        if not targets or any(t.startswith("cmvu") for t in targets):
+            inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_mode1_vtr_blackbox.sv")))
+            inc_files.extend(sorted(gemm_pkg.glob("**/cmvu_regbank.sv")))
+        if not targets or "sop4" in targets:
+            # sop4: the int_sop_accum_4 blackbox stub (the wrapper is in the export).
+            inc_files.extend(sorted(gemm_pkg.glob("**/int_sop_accum_4_vtr_blackbox.sv")))
+        if not targets or "nldpe" in targets:
+            # nldpe: the 7-port nldpe_block blackbox stub (the wrapper is in the export).
+            inc_files.extend(sorted(gemm_pkg.glob("**/nldpe_block_vtr_blackbox.v")))
     return (hits[0] if hits else None), inc_files
 
 
@@ -1772,6 +1777,12 @@ def main(argv=None):
         frontend = "qonnx"
     hls_config = config.get("HLSConfig")
     atlas_config = config.get("ATLASConfig")  # ATLAS-only; never handed to hls4ml
+    if isinstance(atlas_config, dict):
+        for section in [atlas_config.get("Model"), *(atlas_config.get("LayerName") or {}).values()]:
+            if isinstance(section, dict):
+                af = section.get("AcamTableFile")
+                if af and isinstance(af, str) and not Path(af).is_absolute():
+                    section["AcamTableFile"] = str((base_dir / af).resolve())
     io_type = config.get("IOType", "io_stream")
     backend = _resolve_atlas_backend(atlas_config, config.get("Backend"))
 

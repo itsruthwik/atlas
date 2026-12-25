@@ -135,17 +135,74 @@ _CMVU_ICG_GATE = re.compile(r"^(\s*)wire\s+gclk\s*=\s*clk\s*&\s*\(\s*en_n\s*\|\s
 _CMVU_ICG_SAMPLE = re.compile(r"always\s*@\s*\(\s*negedge\s+clk\s*\)(\s*begin\s*\n\s*if\s*\(\s*rst\s*\)\s*en_n\s*<=)")
 
 
+def _comment_out_hard_block_params(text, modules):
+    """Comment out ``#(...)`` overrides on hard-block instantiations, preserving module headers,
+    string literals containing parens, and arbitrary parenthesis nesting depth."""
+    mod_pat = re.compile(r"\b(" + "|".join(re.escape(m) for m in modules) + r")\b")
+    out = []
+    pos = 0
+    count = 0
+    n = len(text)
+    while pos < n:
+        m = mod_pat.search(text, pos)
+        if not m:
+            out.append(text[pos:])
+            break
+        start, end = m.start(), m.end()
+        out.append(text[pos:end])
+        # Skip module declarations: `module <name> #(...)`
+        prefix = text[max(0, start - 32) : start]
+        if re.search(r"\bmodule\s+$", prefix):
+            pos = end
+            continue
+        # Skip whitespace then check for `#(`
+        j = end
+        while j < n and text[j].isspace():
+            j += 1
+        if j < n and text[j] == "#":
+            k = j + 1
+            while k < n and text[k].isspace():
+                k += 1
+            if k < n and text[k] == "(":
+                depth = 1
+                in_str = False
+                p = k + 1
+                while p < n and depth > 0:
+                    ch = text[p]
+                    if in_str:
+                        if ch == "\\" and p + 1 < n:
+                            p += 2
+                            continue
+                        if ch == '"':
+                            in_str = False
+                    else:
+                        if ch == '"':
+                            in_str = True
+                        elif ch == "(":
+                            depth += 1
+                        elif ch == ")":
+                            depth -= 1
+                    p += 1
+                if depth == 0:
+                    out.append(text[end:j])
+                    out.append(f"/* {text[j:p]} */")
+                    count += 1
+                    pos = p
+                    continue
+        pos = end
+    return "".join(out), count
+
+
 def _strip_hard_block_params(design_v):
     path = Path(design_v)
     text = path.read_text()
-    pat = re.compile(r"\b(" + "|".join(HARD_BLOCK_MODULES) + r")\s*(#\s*\((?:[^()]|\([^()]*\))*\))")
-    text, n = pat.subn(lambda m: f"{m.group(1)} /* {m.group(2)} */", text)
+    text, n = _comment_out_hard_block_params(text, HARD_BLOCK_MODULES)
     if n:
         print(f"    [vtr] commented out {n} hard-block parameter override(s) for VTR")
     text, g = _CMVU_ICG_GATE.subn(r"\1wire gclk = clk;  // VTR: clock gate removed (no clock-enable pin on the hard block)", text)
     text, e = _CMVU_ICG_SAMPLE.subn(r"always @(posedge clk)\1", text)
     if g or e:
-        print(f"    [vtr] removed the cmvu clock gate for VTR ({g} gate, {e} falling-edge sample)")
+        print(f"    [vtr] removed the hard-block clock gate for VTR ({g} gate, {e} falling-edge sample)")
     if n or g or e:
         path.write_text(text)
 
@@ -154,10 +211,15 @@ ROUTE_CHAN_WIDTH = 300
 
 
 def router_lookahead_file(arch):
-    """The precomputed router lookahead for *arch* at ROUTE_CHAN_WIDTH, or None if absent."""
+    """The precomputed router lookahead for *arch* at ROUTE_CHAN_WIDTH, or None if absent/stale."""
     arch = Path(arch).resolve()
     f = arch.parent / f"{arch.stem}.lookahead_cw{ROUTE_CHAN_WIDTH}.capnp"
-    return f if f.is_file() else None
+    if not f.is_file():
+        return None
+    if f.stat().st_mtime < arch.stat().st_mtime:
+        print(f"    [vtr] warning: ignoring stale router lookahead {f.name} (older than {arch.name})")
+        return None
+    return f
 
 
 def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
@@ -176,10 +238,10 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
     the real ``cmvu_regbank.sv`` (plain soft logic, not a hard block) need
     to travel in via inc_files.
     """
-    design_v = Path(design_v)
-    run_dir = Path(run_dir)
-    vtr_root = Path(vtr_root)
-    arch = Path(arch) if arch else DEFAULT_ARCH
+    design_v = Path(design_v).resolve()
+    run_dir = Path(run_dir).resolve()
+    vtr_root = Path(vtr_root).resolve()
+    arch = Path(arch).resolve() if arch else DEFAULT_ARCH.resolve()
 
     vtr_python = vtr_root / ".venv" / "bin" / "python3"
     vtr_flow = os.environ.get("VTR_FLOW_OVERRIDE") or str(
@@ -188,12 +250,22 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
     exclude_names = {f"{top}.v", "tensor_slice_int8_atlas.v", *CMVU_VENDORED_EXCLUDE,
                      *SOP4_VENDORED_EXCLUDE, *NLDPE_VENDORED_EXCLUDE}
     includes = []
+    seen_inc = set()
     for pattern in ("*.v", "*.sv"):
         for v in sorted(design_v.parent.glob(pattern)):
             if v.name in exclude_names:
                 continue
-            includes.append(str(v))
-    includes.extend(str(f) for f in inc_files if f)
+            rp = v.resolve()
+            if rp not in seen_inc:
+                seen_inc.add(rp)
+                includes.append(str(rp))
+    for f in inc_files:
+        if not f:
+            continue
+        rp = Path(f).resolve()
+        if rp not in seen_inc:
+            seen_inc.add(rp)
+            includes.append(str(rp))
 
     temp = run_dir / "temp"
     if temp.exists():
@@ -237,7 +309,7 @@ def _read_json(path):
 
 
 def extract_results(run_dir):
-    """Read VPR's JSON reports -> {'IO','CLB','TS','MEM','CMVU','DSP','Fmax'} (Fmax in MHz).
+    """Read VPR's JSON reports -> {'IO','CLB','TS','MEM','CMVU','DSP','NLDPE','Fmax'} (Fmax in MHz).
 
     Block counts come from --write_block_usage (post-pack clustered netlist), Fmax from
     --write_timing_summary (final post-route analysis). Returns None if VPR never got
@@ -279,7 +351,8 @@ def run_flow(rtl, run_dir, vtr_root, top="myproject", arch=None, extra_args=(),
         if nofit is None:
             raise
         return nofit
-    return {**extract_results(run_dir), "fits": True}
+    res = extract_results(run_dir)
+    return {**res, "fits": True} if res is not None else None
 
 
 def device_too_small(run_dir):
@@ -324,6 +397,8 @@ def main():
                    help="skip the flow, just parse an existing run-dir")
     p.add_argument("--vtr-arg", action="append", default=[],
                    help="extra arg forwarded to run_vtr_flow.py (repeatable)")
+    p.add_argument("--include", action="append", default=[],
+                   help="extra -include RTL file for VTR blackboxes (repeatable)")
     args = p.parse_args()
 
     if args.extract_only:
@@ -335,7 +410,7 @@ def main():
             p.error("--vtr-root or VTR_ROOT is required")
         arch = args.arch or (ARCH_BY_TARGET.get(args.target) if args.target else None)
         res = run_flow(args.rtl, args.run_dir, args.vtr_root, top=args.top,
-                       arch=arch, extra_args=args.vtr_arg)
+                       arch=arch, extra_args=args.vtr_arg, inc_files=args.include)
     print(format_results(Path(args.run_dir).name, res))
 
 

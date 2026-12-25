@@ -847,8 +847,8 @@
          The only active layout in this file. -->
     <!-- atlas: 512x128 NL-DPE (refs/NIFA 22 nm COFFE constants: 2x9 tile, 1,176,300 MWTA,
          delay_constant=2.14e-9, T_setup=18.91e-12, T_clock_to_Q=60.32e-12).
-         Sites: 43680 clb, 910 dsp_top, 1820 memory, 341 nldpe;
-         core 2101.5M MWTA, grid 206 x 282. -->
+         Sites: 43702 clb, 910 dsp_top, 1820 memory, 341 nldpe;
+         core 2102.1M MWTA, grid 206 x 282. -->
     <fixed_layout name="atlas" width="206" height="282">
       <perimeter type="io" priority="101"/>
       <corners type="EMPTY" priority="102"/>
