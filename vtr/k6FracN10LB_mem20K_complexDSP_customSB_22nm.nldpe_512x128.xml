@@ -736,8 +736,8 @@
           <loc side="left"  xoffset="0" yoffset="8">nldpe.data_in[483:456] nldpe.data_out[120:114]</loc>
           <loc side="right" xoffset="1" yoffset="8">nldpe.data_in[511:484] nldpe.data_out[127:121]</loc>
         </pinlocations>
-        <switchblock_locations pattern="all"/>
       </sub_tile>
+      <switchblock_locations pattern="external"/>
     </tile>
   </tiles>
   <!-- ODIN II specific config ends -->
@@ -3145,13 +3145,13 @@
         <output name="data_out" num_pins="128"/>
         <output name="out_valid" num_pins="1"/>
         <pb_type name="nldpe_block" blif_model=".subckt nldpe_block" num_pb="1">
-          <input name="data_in" num_pins="512" port_class="in"/>
-          <input name="start" num_pins="1" port_class="in"/>
-          <input name="prec" num_pins="4" port_class="in"/>
-          <input name="rst_n" num_pins="1" port_class="reset"/>
+          <input name="data_in" num_pins="512"/>
+          <input name="start" num_pins="1"/>
+          <input name="prec" num_pins="4"/>
+          <input name="rst_n" num_pins="1"/>
           <clock name="clk" num_pins="1"/>
-          <output name="data_out" num_pins="128" port_class="out"/>
-          <output name="out_valid" num_pins="1" port_class="out"/>
+          <output name="data_out" num_pins="128"/>
+          <output name="out_valid" num_pins="1"/>
           <delay_constant max="2.14e-9" in_port="nldpe_block.data_in" out_port="nldpe_block.data_out"/>
           <delay_constant max="2.14e-9" in_port="nldpe_block.data_in" out_port="nldpe_block.out_valid"/>
           <delay_constant max="2.14e-9" in_port="nldpe_block.start" out_port="nldpe_block.data_out"/>

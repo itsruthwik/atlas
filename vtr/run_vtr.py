@@ -298,13 +298,14 @@ def device_too_small(run_dir):
 
 def format_results(name, res):
     header = (f"{'design':28s} {'IO':>5s} {'CLB':>5s} {'TS':>4s} {'MEM':>4s} "
-              f"{'CMVU':>5s} {'Fmax(MHz)':>10s}")
+              f"{'DSP':>4s} {'CMVU':>5s} {'NLDPE':>5s} {'Fmax(MHz)':>10s}")
     if res is None:
         return f"{header}\n{name:28s} {'-- no block_usage.json --'}"
     fm = f"{res['Fmax']:.1f}" if res.get("Fmax") is not None else "?"
     return (f"{header}\n"
             f"{name:28s} {res['IO']:5d} {res['CLB']:5d} {res['TS']:4d} "
-            f"{res['MEM']:4d} {res.get('CMVU', 0):5d} {fm:>10s}")
+            f"{res['MEM']:4d} {res.get('DSP', 0):4d} {res.get('CMVU', 0):5d} "
+            f"{res.get('NLDPE', 0):5d} {fm:>10s}")
 
 
 def main():

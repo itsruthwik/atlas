@@ -1592,6 +1592,18 @@ def _pick_vtr_arch(prj, run_vtr):
             raise SystemExit(
                 f"VTR: no arch XML for GEMM target '{hard[0]}' in "
                 f"run_vtr.ARCH_BY_TARGET; add that target's fabric first.")
+        if hard[0] == "nldpe":
+            for mp in (prj / "gemm_pkg" / "integration_manifest.json",
+                       prj / "gemm_pkg" / "nldpe" / "integration_manifest.json"):
+                if mp.is_file():
+                    mdata = json.loads(mp.read_text())
+                    for core in mdata.get("cores", []):
+                        cr, cc = core.get("R", 512), core.get("C", 128)
+                        if (int(cr), int(cc)) != (512, 128):
+                            raise SystemExit(
+                                f"VTR: nldpe core '{core.get('name')}' uses crossbar {cr}x{cc}, "
+                                f"but {Path(arch).name} only supports 512x128.")
+                    break
         return arch
     return None  # run_vtr's own default (tensor_slice fabric)
 
