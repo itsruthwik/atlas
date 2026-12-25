@@ -768,6 +768,23 @@ def _run_atlas_flow(model, output_dir, hls_config=None, io_type="io_stream",
     else:
         print("=== [2/3] no gemm_config.json (soft-logic mapping) -> skip gemm-ip-gen ===")
 
+    if synth or cosim:
+        for manifest_path in (
+            prj / "gemm_pkg" / "integration_manifest.json",
+            prj / "gemm_pkg" / "nldpe" / "integration_manifest.json",
+        ):
+            if manifest_path.is_file():
+                try:
+                    mdata = json.loads(manifest_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if mdata.get("package_format") == "single_top_catapult_nldpe_behavioral":
+                    raise SystemExit(
+                        "ATLAS: target 'nldpe' currently provides a csim behavioral twin only "
+                        "(no RTL blackbox yet); run with synth=False, cosim=False until RTL "
+                        "emission is implemented."
+                    )
+
     print(f"=== [3/3] {backend} build (csim={csim} synth={synth} cosim={cosim}) ===")
     # clean stale project/results so [verify] can't pass on old data (Catapult's
     # reset opens a new solution dir rather than clearing the old one)
