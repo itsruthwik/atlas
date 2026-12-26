@@ -133,10 +133,19 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
     """
     model_hls_cfg = hls_config.setdefault("Model", {})
     model_target = _resolve_gemm_target(atlas_config, layer_name=None, default=default_target)
+    model_atlas_cfg = (atlas_config or {}).get("Model") or {}
+    model_kmode = str(model_atlas_cfg.get("KTiledActMode") or "").lower()
     if "FuseGemmActivation" not in model_hls_cfg and str(model_target or "").lower() == "nldpe":
         model_hls_cfg["FuseGemmActivation"] = True
         print("ATLAS: setting HLSConfig.Model.FuseGemmActivation: True "
               "(model default target is nldpe, which fuses direct Gemm -> Activation pairs)")
+    if (str(model_target or "").lower() == "nldpe"
+            and model_kmode == "digital"
+            and "FuseGemmMaxK" not in model_hls_cfg):
+        from targets.nldpe.spec import DEFAULT_CROSSBAR_R
+        model_hls_cfg["FuseGemmMaxK"] = DEFAULT_CROSSBAR_R
+        print(f"ATLAS: setting HLSConfig.Model.FuseGemmMaxK: {DEFAULT_CROSSBAR_R} "
+              "(KTiledActMode='digital' leaves K > R activations unfused for hls4ml)")
 
     atlas_layers = (atlas_config or {}).get("LayerName") or {}
     if not isinstance(atlas_layers, dict):
@@ -146,6 +155,7 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
         if not isinstance(lcfg, dict) or not lcfg.get("Target"):
             continue
         wants = str(lcfg["Target"]).lower() == "nldpe"
+        layer_kmode = str(lcfg.get("KTiledActMode") or model_kmode).lower()
         names = [lname]
         if lname.startswith("gemm_"):
             names.append(lname[len("gemm_"):])
@@ -155,6 +165,11 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
                 entry["FuseGemmActivation"] = wants
                 print(f"ATLAS: setting HLSConfig.LayerName.{n}.FuseGemmActivation: {wants} "
                       f"(layer target is {lcfg['Target']})")
+            if wants and layer_kmode == "digital" and "FuseGemmMaxK" not in entry:
+                from targets.nldpe.spec import DEFAULT_CROSSBAR_R
+                entry["FuseGemmMaxK"] = DEFAULT_CROSSBAR_R
+                print(f"ATLAS: setting HLSConfig.LayerName.{n}.FuseGemmMaxK: {DEFAULT_CROSSBAR_R} "
+                      "(KTiledActMode='digital' leaves K > R activations unfused for hls4ml)")
 
 
 def _needs_dataflow_pipeline(hls_config, atlas_config, backend, default_target=None):
