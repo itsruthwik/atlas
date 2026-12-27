@@ -41,6 +41,8 @@ FLOWS = {
     'catapult-sop4': dict(backend='Catapult', gemm=True, target='sop4', part=False, impl=False, outdir='prj_catapult_sop4', config='CATAPULT_SOP4_CONFIG'),
     # nldpe: 512x128 NL-DPE hard blocks, fully parallel spatial tiling, io_stream only.
     'catapult-nldpe': dict(backend='Catapult', gemm=True, target='nldpe', part=False, impl=False, outdir='prj_catapult_nldpe', config='CATAPULT_NLDPE_CONFIG'),
+    # mixed nldpe (static projections) + sop4 (dynamic QK/aV) on nldpe_512x128 arch.
+    'catapult-nldpe-sop4': dict(backend='Catapult', gemm=True, target='nldpe', part=False, impl=False, outdir='prj_catapult_nldpe_sop4', config='CATAPULT_NLDPE_SOP4_CONFIG'),
     'vitis':         dict(backend='Vitis',    gemm=False, target=None,           part=True,  impl=True,  outdir='prj_vitis',         config='VITIS_CONFIG'),
     'vitis-gemm':    dict(backend='Vitis',    gemm=True,  target='mvau',         part=True,  impl=True,  outdir='prj_vitis_gemm',    config='VITIS_MVAU_CONFIG'),
 }

@@ -326,6 +326,34 @@ CATAPULT_CMVU_V3_CONFIG = {
                     'LayerName': {n: {'KFold': 1, 'NFold': 1} for n in _GEMMS}},
 }
 
+# nldpe: offload the 5 full-K static-weight projections (Q/K/V/FFN1/FFN2);
+# dynamic QK^T, aV, Softmax, and O (which consumes aV's 8-wide per-head soft-logic beat)
+# stay on hls4ml soft logic.
+_NLDPE_HLS = __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig'])
+_NLDPE_HLS['Model']['ReuseFactor'] = 1
+for _dyn in ('mha_QK', 'mha_aV', 'mha_attention_output'):
+    _NLDPE_HLS['LayerName'][_dyn].pop('Strategy', None)
+    _NLDPE_HLS['LayerName'][_dyn].pop('SecondOperandRowMajor', None)
+CATAPULT_NLDPE_CONFIG = {
+    'HLSConfig': _NLDPE_HLS,
+    'ATLASConfig': {'Model': {'Backend': 'catapult', 'Target': 'nldpe'}},
+}
+
+# mixed nldpe + sop4: static projections (Q/K/V/O/FFN1/FFN2) on nldpe;
+# dynamic QK^T and aV on sop4 DSP blocks (both exist in nldpe_512x128.xml).
+CATAPULT_NLDPE_SOP4_CONFIG = {
+    'HLSConfig': __import__('copy').deepcopy(CATAPULT_SOP4_CONFIG['HLSConfig']),
+    'ATLASConfig': {
+        'Model': {'Backend': 'catapult', 'Target': 'nldpe'},
+        'LayerName': {
+            'mha_QK_h0': {'Target': 'sop4', 'KFold': 1, 'NFold': 1},
+            'mha_QK_h1': {'Target': 'sop4', 'KFold': 1, 'NFold': 1},
+            'mha_aV_h0': {'Target': 'sop4', 'KFold': 1, 'NFold': 1},
+            'mha_aV_h1': {'Target': 'sop4', 'KFold': 1, 'NFold': 1},
+        },
+    },
+}
+
 if __name__ == "__main__":
     sys.path.insert(0, str(REPO_ROOT))
     from experiments.tools.atlas_example import main
