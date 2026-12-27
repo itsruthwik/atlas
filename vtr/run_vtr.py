@@ -275,6 +275,7 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
     # parallel keep the total thread count within the machine.
     num_workers = os.environ.get("VTR_NUM_WORKERS", "8")
     cmd = [str(vtr_python), vtr_flow, str(design_v), str(arch),
+           "--pack", "--place", "--route", "--analysis",
            "--route_chan_width", str(ROUTE_CHAN_WIDTH), "--num_workers", num_workers,
            "--sdc_file", str(CLOCK_SDC),
            "-delete_intermediate_files",
