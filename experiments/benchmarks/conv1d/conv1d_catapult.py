@@ -132,6 +132,11 @@ CATAPULT_CMVU_V3_CONFIG = {
                     'Model': {'Backend': 'catapult', 'Target': 'cmvu_v3'}},
 }
 
+CATAPULT_NLDPE_CONFIG = {
+    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
+    'ATLASConfig': {'Model': {'Backend': 'catapult', 'Target': 'nldpe'}},
+}
+
 
 if __name__ == "__main__":
     sys.path.insert(0, str(REPO_ROOT))

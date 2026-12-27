@@ -176,6 +176,12 @@ CATAPULT_SOP4_CONFIG = {
     },
 }
 
+CATAPULT_NLDPE_CONFIG = {
+    'HLSConfig': __import__('copy').deepcopy(CATAPULT_CMVU_CONFIG['HLSConfig']),
+    'ATLASConfig': {'Model': {'Backend': 'catapult', 'Target': 'nldpe'}},
+}
+CATAPULT_NLDPE_CONFIG['HLSConfig']['Model']['ReuseFactor'] = 1
+
 if __name__ == "__main__":
     sys.path.insert(0, str(REPO_ROOT))
     from experiments.tools.atlas_example import main

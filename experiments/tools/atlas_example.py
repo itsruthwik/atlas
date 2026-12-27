@@ -39,6 +39,8 @@ FLOWS = {
     'catapult-cmvu-v3': dict(backend='Catapult', gemm=True, target='cmvu_v3', part=False, impl=False, outdir='prj_catapult_cmvu_v3', config='CATAPULT_CMVU_V3_CONFIG'),
     # sop4: int_sop_accum_4 (4-product dot-product) blocks, on its own VTR arch.
     'catapult-sop4': dict(backend='Catapult', gemm=True, target='sop4', part=False, impl=False, outdir='prj_catapult_sop4', config='CATAPULT_SOP4_CONFIG'),
+    # nldpe: 512x128 NL-DPE hard blocks, fully parallel spatial tiling, io_stream only.
+    'catapult-nldpe': dict(backend='Catapult', gemm=True, target='nldpe', part=False, impl=False, outdir='prj_catapult_nldpe', config='CATAPULT_NLDPE_CONFIG'),
     'vitis':         dict(backend='Vitis',    gemm=False, target=None,           part=True,  impl=True,  outdir='prj_vitis',         config='VITIS_CONFIG'),
     'vitis-gemm':    dict(backend='Vitis',    gemm=True,  target='mvau',         part=True,  impl=True,  outdir='prj_vitis_gemm',    config='VITIS_MVAU_CONFIG'),
 }
