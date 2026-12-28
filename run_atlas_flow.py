@@ -146,13 +146,27 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
         model_hls_cfg["FuseGemmMaxK"] = DEFAULT_CROSSBAR_R
         print(f"ATLAS: setting HLSConfig.Model.FuseGemmMaxK: {DEFAULT_CROSSBAR_R} "
               "(KTiledActMode='digital' leaves K > R activations unfused for hls4ml)")
+    if (str(model_target or "").lower() == "nldpe"
+            and "LowerActivationToAcam" in model_atlas_cfg
+            and "LowerActivationToAcam" not in model_hls_cfg):
+        model_hls_cfg["LowerActivationToAcam"] = bool(model_atlas_cfg["LowerActivationToAcam"])
+        print(f"ATLAS: setting HLSConfig.Model.LowerActivationToAcam: "
+              f"{model_hls_cfg['LowerActivationToAcam']}")
 
     atlas_layers = (atlas_config or {}).get("LayerName") or {}
     if not isinstance(atlas_layers, dict):
         return
     hls_layers = hls_config.setdefault("LayerName", {})
     for lname, lcfg in atlas_layers.items():
-        if not isinstance(lcfg, dict) or not lcfg.get("Target"):
+        if not isinstance(lcfg, dict):
+            continue
+        if "LowerActivationToAcam" in lcfg:
+            entry = hls_layers.setdefault(lname, {})
+            if "LowerActivationToAcam" not in entry:
+                entry["LowerActivationToAcam"] = bool(lcfg["LowerActivationToAcam"])
+                print(f"ATLAS: setting HLSConfig.LayerName.{lname}.LowerActivationToAcam: "
+                      f"{entry['LowerActivationToAcam']}")
+        if not lcfg.get("Target"):
             continue
         wants = str(lcfg["Target"]).lower() == "nldpe"
         layer_kmode = str(lcfg.get("KTiledActMode") or model_kmode).lower()
