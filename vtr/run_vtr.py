@@ -44,12 +44,13 @@ CMVU_V2_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v2
 CMVU_V3_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v3.xml"
 SOP4_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.xml"
 TS_CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.ts_cmvu.xml"
-NLDPE_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_512x128.xml"
-NLDPE_128X64_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_128x64.xml"
-NLDPE_256X64_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_256x64.xml"
-NLDPE_512X256_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_512x256.xml"
-NLDPE_1024X128_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_1024x128.xml"
-NLDPE_1024X256_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_1024x256.xml"
+_NLDPE_VTR_DIR = SCRIPT_DIR.parents[1] / "vtr" if (SCRIPT_DIR.parents[1] / "vtr").is_dir() else SCRIPT_DIR
+NLDPE_ARCH = _NLDPE_VTR_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_512x128.xml"
+NLDPE_128X64_ARCH = _NLDPE_VTR_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_128x64.xml"
+NLDPE_256X64_ARCH = _NLDPE_VTR_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_256x64.xml"
+NLDPE_512X256_ARCH = _NLDPE_VTR_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_512x256.xml"
+NLDPE_1024X128_ARCH = _NLDPE_VTR_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_1024x128.xml"
+NLDPE_1024X256_ARCH = _NLDPE_VTR_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_1024x256.xml"
 NLDPE_ARCH_BY_SIZE = {
     (128, 64): NLDPE_128X64_ARCH,
     (256, 64): NLDPE_256X64_ARCH,
@@ -68,7 +69,7 @@ ARCH_BY_TARGET = {
     "sop4": SOP4_ARCH,
     # Mixed fabric for designs with tensor_slice and cmvu layers (210 TS + 840 CMVU 4x8).
     "ts_cmvu": TS_CMVU_ARCH,
-    # NL-DPE fabrics (default alias: 512x128 = 11 cols x 31 sites = 341 sites, ~2,102.1M MWTA).
+    # NL-DPE fabrics (default alias: 512x128 = 12 cols x 31 sites = 372 sites, ~2,098.8M MWTA).
     "nldpe": NLDPE_ARCH,
     "nldpe_128x64": NLDPE_128X64_ARCH,
     "nldpe_256x64": NLDPE_256X64_ARCH,
@@ -232,13 +233,22 @@ ROUTE_CHAN_WIDTH = 300
 def router_lookahead_file(arch):
     """The precomputed router lookahead for *arch* at ROUTE_CHAN_WIDTH, or None if absent/stale."""
     arch = Path(arch).resolve()
-    f = arch.parent / f"{arch.stem}.lookahead_cw{ROUTE_CHAN_WIDTH}.capnp"
-    if not f.is_file():
-        return None
-    if f.stat().st_mtime < arch.stat().st_mtime:
-        print(f"    [vtr] warning: ignoring stale router lookahead {f.name} (older than {arch.name})")
-        return None
-    return f
+    candidates = [arch.parent / f"{arch.stem}.lookahead_cw{ROUTE_CHAN_WIDTH}.capnp"]
+    size_tag = arch.stem.split("nldpe_")[-1] if "nldpe_" in arch.stem else "base"
+    candidates.append(_NLDPE_VTR_DIR / "cache" / f"{size_tag}_w{ROUTE_CHAN_WIDTH}" / "router_lookahead.bin")
+    for f in candidates:
+        if not f.is_file():
+            continue
+        if f.stat().st_mtime < arch.stat().st_mtime:
+            print(f"    [vtr] warning: ignoring stale router lookahead {f.name} (older than {arch.name})")
+            continue
+        return f
+    return None
+
+
+def _vpr_cache_args(arch, extra_args):
+    """Reserved for extra VPR cache flags (router_lookahead is handled by router_lookahead_file)."""
+    return []
 
 
 def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
@@ -307,6 +317,7 @@ def run_vtr(design_v, run_dir, vtr_root, top="myproject", inc_files=(),
     lookahead = router_lookahead_file(arch)
     if lookahead and "--read_router_lookahead" not in extra_args:
         cmd += ["--read_router_lookahead", str(lookahead)]
+    cmd += _vpr_cache_args(arch, extra_args)
     if includes:
         cmd += ["-include", *includes]
 
