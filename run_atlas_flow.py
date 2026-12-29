@@ -152,6 +152,12 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
         model_hls_cfg["LowerActivationToAcam"] = bool(model_atlas_cfg["LowerActivationToAcam"])
         print(f"ATLAS: setting HLSConfig.Model.LowerActivationToAcam: "
               f"{model_hls_cfg['LowerActivationToAcam']}")
+    if (str(model_target or "").lower() == "nldpe"
+            and "LowerSoftmaxToNldpe" in model_atlas_cfg
+            and "LowerSoftmaxToNldpe" not in model_hls_cfg):
+        model_hls_cfg["LowerSoftmaxToNldpe"] = bool(model_atlas_cfg["LowerSoftmaxToNldpe"])
+        print(f"ATLAS: setting HLSConfig.Model.LowerSoftmaxToNldpe: "
+              f"{model_hls_cfg['LowerSoftmaxToNldpe']}")
 
     atlas_layers = (atlas_config or {}).get("LayerName") or {}
     if not isinstance(atlas_layers, dict):
@@ -166,6 +172,12 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
                 entry["LowerActivationToAcam"] = bool(lcfg["LowerActivationToAcam"])
                 print(f"ATLAS: setting HLSConfig.LayerName.{lname}.LowerActivationToAcam: "
                       f"{entry['LowerActivationToAcam']}")
+        if "LowerSoftmaxToNldpe" in lcfg:
+            entry = hls_layers.setdefault(lname, {})
+            if "LowerSoftmaxToNldpe" not in entry:
+                entry["LowerSoftmaxToNldpe"] = bool(lcfg["LowerSoftmaxToNldpe"])
+                print(f"ATLAS: setting HLSConfig.LayerName.{lname}.LowerSoftmaxToNldpe: "
+                      f"{entry['LowerSoftmaxToNldpe']}")
         if not lcfg.get("Target"):
             continue
         wants = str(lcfg["Target"]).lower() == "nldpe"
