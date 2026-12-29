@@ -45,6 +45,19 @@ CMVU_V3_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.cmvu_v3
 SOP4_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.xml"
 TS_CMVU_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.ts_cmvu.xml"
 NLDPE_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_512x128.xml"
+NLDPE_128X64_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_128x64.xml"
+NLDPE_256X64_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_256x64.xml"
+NLDPE_512X256_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_512x256.xml"
+NLDPE_1024X128_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_1024x128.xml"
+NLDPE_1024X256_ARCH = SCRIPT_DIR / "k6FracN10LB_mem20K_complexDSP_customSB_22nm.nldpe_1024x256.xml"
+NLDPE_ARCH_BY_SIZE = {
+    (128, 64): NLDPE_128X64_ARCH,
+    (256, 64): NLDPE_256X64_ARCH,
+    (512, 128): NLDPE_ARCH,
+    (512, 256): NLDPE_512X256_ARCH,
+    (1024, 128): NLDPE_1024X128_ARCH,
+    (1024, 256): NLDPE_1024X256_ARCH,
+}
 ARCH_BY_TARGET = {
     "tensor_slice": DEFAULT_ARCH,
     "cmvu": CMVU_ARCH,
@@ -55,8 +68,14 @@ ARCH_BY_TARGET = {
     "sop4": SOP4_ARCH,
     # Mixed fabric for designs with tensor_slice and cmvu layers (210 TS + 840 CMVU 4x8).
     "ts_cmvu": TS_CMVU_ARCH,
-    # 512x128 NL-DPE fabric (11x2 nldpe columns = 341 sites, ~2,101.5M MWTA).
+    # NL-DPE fabrics (default alias: 512x128 = 11 cols x 31 sites = 341 sites, ~2,102.1M MWTA).
     "nldpe": NLDPE_ARCH,
+    "nldpe_128x64": NLDPE_128X64_ARCH,
+    "nldpe_256x64": NLDPE_256X64_ARCH,
+    "nldpe_512x128": NLDPE_ARCH,
+    "nldpe_512x256": NLDPE_512X256_ARCH,
+    "nldpe_1024x128": NLDPE_1024X128_ARCH,
+    "nldpe_1024x256": NLDPE_1024X256_ARCH,
 }
 
 # cmvu vendored sources that must never reach VTR as plain -include Verilog:
@@ -392,6 +411,9 @@ def main():
     p.add_argument("--target", choices=sorted(ARCH_BY_TARGET),
                    help="GEMM target this design used -- selects the arch "
                         "via ARCH_BY_TARGET (ignored if --arch is given)")
+    p.add_argument("--nldpe-size",
+                   help="NL-DPE crossbar size RxC (e.g. 128x64, 256x64, 512x128, 512x256); "
+                        "auto-selects matching XML when --target is nldpe")
     p.add_argument("--arch", help="arch XML override (default: tensor_slice fabric, "
                                   "or ARCH_BY_TARGET[--target])")
     p.add_argument("--extract-only", action="store_true",
@@ -409,7 +431,18 @@ def main():
             p.error("--rtl is required unless --extract-only")
         if not args.vtr_root:
             p.error("--vtr-root or VTR_ROOT is required")
-        arch = args.arch or (ARCH_BY_TARGET.get(args.target) if args.target else None)
+        arch = args.arch
+        if arch is None and args.nldpe_size:
+            parts = args.nldpe_size.lower().split("x")
+            if len(parts) != 2:
+                p.error(f"--nldpe-size must be RxC (e.g. 512x128), got {args.nldpe_size!r}")
+            size_key = (int(parts[0]), int(parts[1]))
+            if size_key not in NLDPE_ARCH_BY_SIZE:
+                valid = ", ".join(f"{r}x{c}" for r, c in sorted(NLDPE_ARCH_BY_SIZE))
+                p.error(f"Unsupported --nldpe-size {args.nldpe_size!r}; valid: {valid}")
+            arch = NLDPE_ARCH_BY_SIZE[size_key]
+        if arch is None and args.target:
+            arch = ARCH_BY_TARGET.get(args.target)
         res = run_flow(args.rtl, args.run_dir, args.vtr_root, top=args.top,
                        arch=arch, extra_args=args.vtr_arg, inc_files=args.include)
     print(format_results(Path(args.run_dir).name, res))

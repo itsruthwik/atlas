@@ -143,8 +143,9 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
             and model_kmode == "digital"
             and "FuseGemmMaxK" not in model_hls_cfg):
         from targets.nldpe.spec import DEFAULT_CROSSBAR_R
-        model_hls_cfg["FuseGemmMaxK"] = DEFAULT_CROSSBAR_R
-        print(f"ATLAS: setting HLSConfig.Model.FuseGemmMaxK: {DEFAULT_CROSSBAR_R} "
+        eff_r = int(model_atlas_cfg.get("CrossbarR") or DEFAULT_CROSSBAR_R)
+        model_hls_cfg["FuseGemmMaxK"] = eff_r
+        print(f"ATLAS: setting HLSConfig.Model.FuseGemmMaxK: {eff_r} "
               "(KTiledActMode='digital' leaves K > R activations unfused for hls4ml)")
     if (str(model_target or "").lower() == "nldpe"
             and "LowerActivationToAcam" in model_atlas_cfg
@@ -158,6 +159,12 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
         model_hls_cfg["LowerSoftmaxToNldpe"] = bool(model_atlas_cfg["LowerSoftmaxToNldpe"])
         print(f"ATLAS: setting HLSConfig.Model.LowerSoftmaxToNldpe: "
               f"{model_hls_cfg['LowerSoftmaxToNldpe']}")
+    if (str(model_target or "").lower() == "nldpe"
+            and "LowerLayerNormToNldpe" in model_atlas_cfg
+            and "LowerLayerNormToNldpe" not in model_hls_cfg):
+        model_hls_cfg["LowerLayerNormToNldpe"] = bool(model_atlas_cfg["LowerLayerNormToNldpe"])
+        print(f"ATLAS: setting HLSConfig.Model.LowerLayerNormToNldpe: "
+              f"{model_hls_cfg['LowerLayerNormToNldpe']}")
 
     atlas_layers = (atlas_config or {}).get("LayerName") or {}
     if not isinstance(atlas_layers, dict):
@@ -178,6 +185,12 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
                 entry["LowerSoftmaxToNldpe"] = bool(lcfg["LowerSoftmaxToNldpe"])
                 print(f"ATLAS: setting HLSConfig.LayerName.{lname}.LowerSoftmaxToNldpe: "
                       f"{entry['LowerSoftmaxToNldpe']}")
+        if "LowerLayerNormToNldpe" in lcfg:
+            entry = hls_layers.setdefault(lname, {})
+            if "LowerLayerNormToNldpe" not in entry:
+                entry["LowerLayerNormToNldpe"] = bool(lcfg["LowerLayerNormToNldpe"])
+                print(f"ATLAS: setting HLSConfig.LayerName.{lname}.LowerLayerNormToNldpe: "
+                      f"{entry['LowerLayerNormToNldpe']}")
         if not lcfg.get("Target"):
             continue
         wants = str(lcfg["Target"]).lower() == "nldpe"
@@ -193,8 +206,9 @@ def _apply_gemm_activation_fusion(hls_config, atlas_config, default_target=None)
                       f"(layer target is {lcfg['Target']})")
             if wants and layer_kmode == "digital" and "FuseGemmMaxK" not in entry:
                 from targets.nldpe.spec import DEFAULT_CROSSBAR_R
-                entry["FuseGemmMaxK"] = DEFAULT_CROSSBAR_R
-                print(f"ATLAS: setting HLSConfig.LayerName.{n}.FuseGemmMaxK: {DEFAULT_CROSSBAR_R} "
+                eff_r = int(lcfg.get("CrossbarR") or model_atlas_cfg.get("CrossbarR") or DEFAULT_CROSSBAR_R)
+                entry["FuseGemmMaxK"] = eff_r
+                print(f"ATLAS: setting HLSConfig.LayerName.{n}.FuseGemmMaxK: {eff_r} "
                       "(KTiledActMode='digital' leaves K > R activations unfused for hls4ml)")
 
 
@@ -1628,6 +1642,20 @@ def _pick_vtr_arch(prj, run_vtr):
             f"a single hard-block target (plus 'generic' layers, if any) per "
             f"design.")
     if hard:
+        if hard[0] == "nldpe":
+            for mpath in sorted((prj / "gemm_pkg").glob("**/integration_manifest.json")):
+                try:
+                    mdata = json.loads(mpath.read_text(encoding="utf-8"))
+                    layers = mdata.get("layers") or mdata.get("items") or []
+                    if layers:
+                        r_val = layers[0].get("R") or layers[0].get("crossbar_r")
+                        c_val = layers[0].get("C") or layers[0].get("crossbar_c")
+                        if r_val and c_val:
+                            size_key = (int(r_val), int(c_val))
+                            if size_key in run_vtr.NLDPE_ARCH_BY_SIZE:
+                                return run_vtr.NLDPE_ARCH_BY_SIZE[size_key]
+                except Exception:
+                    pass
         arch = run_vtr.ARCH_BY_TARGET.get(hard[0])
         if arch is None:
             raise SystemExit(
